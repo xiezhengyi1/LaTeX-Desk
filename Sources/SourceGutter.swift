@@ -9,6 +9,7 @@ final class SourceGutter: NSRulerView {
         self.editor = editor
         self.coordinator = coordinator
         super.init(scrollView: scrollView, orientation: .verticalRuler)
+        clipsToBounds = true
         clientView = editor
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged),

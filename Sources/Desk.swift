@@ -217,26 +217,7 @@ struct DeskView: View {
     }
 
     private var emptyWorkspace: some View {
-        Button {
-            workspace.showOpen(.folder)
-        } label: {
-            VStack(spacing: 28) {
-                LaTeXWordmark()
-                    .frame(maxWidth: 800)
-                Label("打开项目", systemImage: "folder")
-                    .font(.system(size: 14 * interfaceScale, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("打开项目文件夹")
-        .accessibilityIdentifier("open-project-wordmark")
-        .help("打开项目文件夹（⌘O）")
-        .padding(.horizontal, 58)
-        .padding(.vertical, 40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
+        WelcomeView(openFolder: { workspace.showOpen(.folder) }, openProject: workspace.open)
     }
 
     private var editor: some View {

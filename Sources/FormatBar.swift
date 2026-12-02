@@ -39,12 +39,21 @@ enum TeXFormat: String, CaseIterable, Identifiable {
         let extra = modifiers.contains(.shift) ? "⇧" : modifiers.contains(.control) ? "⌃" : ""
         return "\(title)  \(extra)⌘\(String(key.character).uppercased())"
     }
-    var symbol: String? {
+    @ViewBuilder var toolbarLabel: some View {
         switch self {
-        case .bold: "bold"; case .italic: "italic"; case .bullets: "list.bullet"; case .numbers: "list.number"
-        default: nil
+        case .bold: Image(systemName: "bold")
+        case .italic: Image(systemName: "italic")
+        case .section: Text("H1")
+        case .subsection: Text("H2")
+        case .subsubsection: Text("H3")
+        case .bullets: Image(systemName: "list.bullet")
+        case .numbers: Image(systemName: "list.number")
+        case .monospace: Text("TT").monospaced()
+        case .inlineMath: Text("ƒx").italic()
+        case .displayMath: Text("∑")
         }
     }
+
     var isHeading: Bool { [.section, .subsection, .subsubsection].contains(self) }
     var isList: Bool { self == .bullets || self == .numbers }
 
@@ -121,31 +130,36 @@ enum TeXFormat: String, CaseIterable, Identifiable {
 struct FormatBar: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let target: FormatTarget
-    private let common: [TeXFormat] = [.bold,.italic,.section,.subsection,.bullets,.numbers]
-    private func apply(_ action: TeXFormat) { if let view = target.view { action.apply(to:view) } }
-    private func menu(_ actions: [TeXFormat]) -> some View {
-        Menu {
-            ForEach(actions) { action in Button(action.hint) { apply(action) } }
-        } label: { Image(systemName:"ellipsis") }
-        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多排版操作")
-    }
-    private func row(_ count: Int) -> some View {
-        HStack(spacing:2) {
-            ForEach(common.prefix(count)) { action in
-                Button { apply(action) } label: {
-                    Group {
-                        if let symbol = action.symbol { Image(systemName:symbol) }
-                        else { Text(action == .section ? "H1" : "H2").fontWeight(.medium) }
-                    }.frame(width: 26 * interfaceScale, height: 23 * interfaceScale).contentShape(Rectangle())
-                }.buttonStyle(.borderless).help(action.hint).accessibilityLabel(action.title)
-            }
-            Divider().frame(height: 13 * interfaceScale).padding(.horizontal,4)
-            menu(Array(common.dropFirst(count)) + [.subsubsection,.monospace,.inlineMath,.displayMath])
-        }.fixedSize()
-    }
+    private let actions: [TeXFormat] = [
+        .bold, .italic, .section, .subsection, .subsubsection,
+        .bullets, .numbers, .monospace, .inlineMath, .displayMath
+    ]
+
     var body: some View {
-        ViewThatFits(in:.horizontal) { row(6); row(4); row(2); row(0) }
-            .font(.system(size:12 * interfaceScale)).padding(.horizontal,9).frame(maxWidth:.infinity,alignment:.leading).frame(height: 29 * interfaceScale)
-            .background(Color(nsColor:.textBackgroundColor))
+        let width = 26 * interfaceScale
+        let gap = 2 * interfaceScale
+        let column = GridItem(.adaptive(minimum: width, maximum: width), spacing: gap)
+        LazyVGrid(columns: [column], alignment: .leading, spacing: gap) {
+            ForEach(actions) { action in
+                Button {
+                    if let view = target.view { action.apply(to: view) }
+                } label: {
+                    action.toolbarLabel
+                        .fontWeight(.medium)
+                        .frame(width: width, height: 23 * interfaceScale)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(action.hint)
+                .accessibilityLabel(action.title)
+            }
+        }
+        .frame(maxWidth: (width + gap) * CGFloat(actions.count) - gap)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3 * interfaceScale)
+        .font(.system(size: 12 * interfaceScale))
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color(nsColor: .textBackgroundColor))
     }
 }

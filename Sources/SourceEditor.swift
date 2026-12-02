@@ -26,6 +26,7 @@ struct SourceEditor: NSViewRepresentable {
         container.widthTracksTextView = true
 
         let scroll = NSScrollView()
+        scroll.clipsToBounds = true
         let editor = EditorTextView(frame: .zero, textContainer: container)
         formatTarget.view = editor
         scroll.documentView = editor

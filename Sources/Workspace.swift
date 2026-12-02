@@ -172,7 +172,7 @@ final class Workspace: ObservableObject {
             for (file, source) in sources where source.isDirty { scheduleIndex(file, text: source.text) }
             if hasEdits { status = "已恢复 \(dirtyFiles.count) 份未保存的草稿" }
             startMonitor(root)
-            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            RecentProjects.record(url)
         } catch {
             alert = error.localizedDescription
         }
