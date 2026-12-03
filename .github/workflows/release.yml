@@ -23,6 +23,7 @@ jobs:
           echo "a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667  $RUNNER_TEMP/engine.tar.gz" | shasum -a 256 -c -
           tar -xf "$RUNNER_TEMP/engine.tar.gz" -C "$RUNNER_TEMP"
           TECTONIC_BIN="$RUNNER_TEMP/tectonic" ./scripts/build.sh 2>&1 | tee "$RUNNER_TEMP/desk-build.log" || {
+            grep -m 8 'error:' "$RUNNER_TEMP/desk-build.log" | while IFS= read -r line; do echo "::error::$line"; done || true
             tail -5 "$RUNNER_TEMP/desk-build.log" | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }

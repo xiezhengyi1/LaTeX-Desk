@@ -171,12 +171,17 @@ struct DeskView: View {
             .accessibilityIdentifier("open-folder")
         }
 
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             ToolbarItem(placement: .principal) { projectTitle }
                 .sharedBackgroundVisibility(.hidden)
         } else {
             ToolbarItem(placement: .principal) { projectTitle }
         }
+
+        #else
+        ToolbarItem(placement: .principal) { projectTitle }
+        #endif
 
         ToolbarItemGroup(placement: .primaryAction) {
             LayoutMenu(settings: workspace.layout)
