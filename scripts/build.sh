@@ -17,7 +17,7 @@ if [[ ! -x "$engine" ]] || ! /usr/bin/file "$engine" | /usr/bin/grep -q 'Mach-O'
     echo 'Set TECTONIC_BIN to the path of a native macOS Tectonic executable.' >&2
     exit 1
 fi
-if ! /usr/bin/lipo -verify_arch "$(uname -m)" "$engine"; then
+if ! /usr/bin/lipo "$engine" -verify_arch "$(uname -m)"; then
     echo 'Tectonic must support the architecture of the build host.' >&2
     exit 1
 fi

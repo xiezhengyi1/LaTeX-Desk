@@ -2,7 +2,7 @@ name: macOS release
 on:
   push:
     branches: [main]
-    paths: ['Info.plist', '.github/workflows/release.yml']
+    paths: ['Info.plist', '.github/workflows/release.yml', 'scripts/build.sh', 'scripts/tex-bundle.py', 'scripts/package-dmg.sh']
   workflow_dispatch:
 permissions:
   contents: write
