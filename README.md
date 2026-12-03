@@ -4,7 +4,7 @@
 
 ## 下载
 
-在 [GitHub Releases](https://github.com/xiezhengyi1/LaTeX-Desk/releases/latest) 下载 macOS arm64 DMG，双击打开后，将 **LaTeX Desk.app** 拖到旁边的 **Applications** 文件夹。也提供 ZIP 压缩包。支持 Apple Silicon Mac，最低系统版本为 macOS 14。此构建使用本地临时签名，未经过 Apple 公证。
+在 [GitHub Releases](https://github.com/xiezhengyi1/LaTeX-Desk/releases/latest) 下载 macOS arm64 DMG，双击打开后，将 **LaTeX Desk.app** 拖到旁边的 **Applications** 文件夹。支持 Apple Silicon Mac，最低系统版本为 macOS 14。此构建使用本地临时签名，未经过 Apple 公证。
 
 ## 使用
 
@@ -13,7 +13,7 @@
 3. 按 **⌘S** 保存所有修改并编译主文件。选中独立 `.tex` 时编译该稿件，章节文件使用 `% !TeX root = …` 或项目中的包含关系确定主文件。每次保存都会编译，排版未变时保留当前 PDF、选区和高亮，仅更新这次编译的源码定位信息；局部改动优先替换有变化的页面。调整面板或窗口大小会保留阅读位置和倍率。正在编译时再次保存，会在当前任务结束后编译最后一次保存的内容。**⌘Return** 在空闲时编译，在编译中停止。出错时点击带文件名和行号的诊断，跳到相应源码。如果本项目已有成功生成的 PDF，失败时会保留该预览。
 4. 点击 **导出 PDF**，选择保存位置。关闭或替换预览、切换主文件、打开其他项目及正常退出时，应用会清理不再使用的临时 PDF、编译日志和空目录。编译失败时，可在应用里查看本次日志。
 
-首次使用某个宏包时，Tectonic 可能需要联网。应用默认关闭 shell escape。需要 Inkscape 转换的 `\includesvg`、`minted` 等项目应先准备好相应的预生成文件，或在另一个受控的构建环境中编译。应用支持编辑 UTF-8 和带 BOM 的 UTF-16 源码。
+内置的 Tectonic v33 宏包与字体可离线使用。应用默认关闭 shell escape。需要 Inkscape 转换的 `\includesvg`、`minted` 等项目应先准备好相应的预生成文件，或在另一个受控的构建环境中编译。应用支持编辑 UTF-8 和带 BOM 的 UTF-16 源码。
 
 左侧项目树会显示 `figures` 和其他子目录，点击目录展开，点击图文件在编辑区预览。顶部左侧按钮或 **⌘⌥1** 可隐藏和恢复项目树，也可以拖动分隔线调整宽度。日志和导出入口在工具栏右侧的更多菜单里。
 
@@ -51,7 +51,7 @@
 
 ## 阅读模式
 
-在主窗口顶部切换「写稿 / 阅读」。导入 PDF 后，应用会将副本存入本机文献库。可以按研究论文、综述、标准与规范、技术报告、书籍过滤，也可以按阅读进度或收藏查找。右侧显示目录、书签和翻译。选中文字后点「高亮」或按 ⌘T 翻译，点「批注」可在选区或当前页添加便签。标记自动写入文献库副本，点「导出 PDF」可与他人分享。
+从 LaTeX 首页选择「阅读」或「写稿」，在任一工作区点击工具栏的房子图标即可返回首页。导入 PDF 后，应用会将副本存入本机文献库。文献按类型分组，可搜索标题，或筛选进度和收藏。右键文献可修改分类、标记进度、收藏、重命名、在 Finder 中显示或移到废纸篓。馆藏副本保留可读文件名，存于 `~/Library/Application Support/LaTeXDesk/Library/Documents/`。右侧显示目录、书签和翻译。选中文字后点「高亮」或按 ⌘T 翻译，点「批注」可在选区或当前页添加便签。标记自动写入文献库副本，点「导出 PDF」可与他人分享。
 
 ## 编辑器显示
 
@@ -61,6 +61,10 @@
 
 点击行号旁的箭头可以折叠和展开 LaTeX 章节及成对的 `\begin{…}`、`\end{…}` 环境。按 **⌘⌥[** 可切换光标所在的折叠块。章节折叠会保留下一标题前连续的空行及独立注释行，环境折叠会保留首尾行。行号和编译都使用完整的源文件。LaTeX 命令、注释和数学表达式使用随主题调整的高亮。编译诊断会自动展开报错行所在的折叠块。
 
+## 项目目录
+
+`Sources/Home` 管理首页和字标动画，`Sources/App` 管理主窗口、模式切换和菜单。`Sources/Writing` 和 `Sources/Reading` 分别实现写稿和阅读。`Sources/Shared` 存放分栏与面板控件，`Sources/Translation` 和 `Sources/Drawing` 分别处理翻译和绘图。构建与打包脚本在 `scripts/`，发布说明在 `docs/`。
+
 ## 构建
 
 使用 Xcode 的 macOS SDK 和当前架构的原生 Tectonic 可执行文件。默认取 PATH 中的 `tectonic`，也可以显式指定：
@@ -69,6 +73,8 @@
 TECTONIC_BIN=/absolute/path/to/tectonic ./scripts/build.sh
 ```
 
-首次构建会下载 Tectonic 官方 v33 完整 TeX 资源（约 2.88 GB），压缩后放入应用。构建缓存位于 `~/Library/Caches/LaTeXDeskBuild`。离线编译使用随应用附带的字体、字形映射和宏包。通过系统名称指定的字体须在本机可用。\n\n构建在 `dist/` 生成本地签名的应用。当前产物为 Apple silicon 版本，已在本机 macOS 上验证。
+首次构建会下载 Tectonic 官方 v33 完整 TeX 资源（约 2.88 GB），压缩后放入应用。构建缓存位于 `~/Library/Caches/LaTeXDeskBuild`。离线编译使用随应用附带的字体、字形映射和宏包。通过系统名称指定的字体须在本机可用。
+
+构建在 `dist/` 生成本地签名的应用。当前产物为 Apple silicon 版本，已在本机 macOS 上验证。
 
 执行 `./scripts/package-dmg.sh` 可将构建好的应用打包成用于分发的 DMG。

@@ -12,6 +12,16 @@ struct ProjectItem: Identifiable {
 }
 
 enum ProjectTree {
+    static func matching(_ query: String, in items: [ProjectItem]) -> [ProjectItem] {
+        guard !query.isEmpty else { return items }
+        return items.compactMap { item in
+            if item.name.localizedCaseInsensitiveContains(query) { return item }
+            guard let children = item.children else { return nil }
+            let matches = matching(query, in: children)
+            return matches.isEmpty ? nil : ProjectItem(url: item.url, children: matches)
+        }
+    }
+
     static func read(_ directory: URL) -> [ProjectItem] {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isRegularFileKey, .isSymbolicLinkKey]
         guard let items = try? FileManager.default.contentsOfDirectory(

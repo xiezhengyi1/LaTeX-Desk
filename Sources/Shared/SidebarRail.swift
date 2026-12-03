@@ -7,7 +7,6 @@ struct SidebarRail: View {
     @Environment(\.interfaceScale) private var interfaceScale
     @ObservedObject var layout: PaneSettings
     let reveal: (SidebarEntry) -> Void
-    @State private var hovered: String?
     var body: some View {
         VStack(spacing: 5) {
             icon("folder", "项目文件") { reveal(.files) }
@@ -28,13 +27,26 @@ struct SidebarRail: View {
     }
 
     private func icon(_ image: String, _ label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        RailButton(image: image, label: label, active: active, action: action)
+    }
+}
+
+struct RailButton: View {
+    let image: String
+    let label: String
+    var active = false
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.interfaceScale) private var interfaceScale
+
+    var body: some View {
         Button(action:action) {
             Image(systemName:image).font(.system(size:15 * interfaceScale,weight: active ? .semibold : .regular))
-                .foregroundStyle(active || hovered == label ? Color.primary : .secondary)
+                .foregroundStyle(active || hovered ? Color.primary : .secondary)
                 .frame(width: 32 * interfaceScale, height: 32 * interfaceScale)
-                .background(Color.primary.opacity(hovered == label ? 0.12 : active ? 0.065 : 0),in: RoundedRectangle(cornerRadius:8))
+                .background(Color.primary.opacity(hovered ? 0.12 : active ? 0.065 : 0),in: RoundedRectangle(cornerRadius:8))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).onHover { if $0 { hovered = label } else if hovered == label { hovered = nil } }
+        }.buttonStyle(.plain).onHover { hovered = $0 }
             .help(label).accessibilityLabel(label)
     }
 }

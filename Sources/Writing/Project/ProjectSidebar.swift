@@ -10,6 +10,9 @@ struct ProjectSidebar: View {
     @State private var dragOrigin: CGFloat?
     @State private var naming: ProjectNameRequest?
     @State private var trashItem: ProjectItem?
+    @State private var showsFilter = false
+    @State private var filenameQuery = ""
+    @FocusState private var filtering: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -48,11 +51,13 @@ struct ProjectSidebar: View {
 
     private var files: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("项目文件")
-                    .font(.system(size: 11 * interfaceScale, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
+            PanelHeader("项目文件") {
+                Button {
+                    showsFilter.toggle()
+                    filenameQuery = ""
+                    filtering = showsFilter
+                } label: { Image(systemName: "line.3.horizontal.decrease") }
+                    .help("按文件名筛选").accessibilityLabel("按文件名筛选")
                 Button {
                     if let dir = workspace.figureDirectory { naming = .create(.svg, dir) }
                 } label: { Image(systemName: "plus").font(.system(size: 11 * interfaceScale)) }
@@ -70,12 +75,19 @@ struct ProjectSidebar: View {
                     ProjectCreateMenu(directory: root, workspace: workspace, name: { naming = $0 })
                 }
             }
-            .padding(.horizontal, 13)
-            .frame(height: 36 * interfaceScale)
+
+            if showsFilter {
+                TextField("筛选文件名", text: $filenameQuery)
+                    .focused($filtering).padding(.horizontal, 8).padding(.bottom, 5)
+            }
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(workspace.projectItems) { item in
-                        ProjectRow(item: item, depth: 0, workspace: workspace, name: { naming = $0 }, trash: { trashItem = $0 })
+                    let items = ProjectTree.matching(filenameQuery, in: workspace.projectItems)
+                    if items.isEmpty && !filenameQuery.isEmpty {
+                        Text("没有匹配的文件").foregroundStyle(.secondary).padding(6)
+                    }
+                    ForEach(items) { item in
+                        ProjectRow(item: item, depth: 0, filtering: !filenameQuery.isEmpty, workspace: workspace, name: { naming = $0 }, trash: { trashItem = $0 })
                     }
                 }
                 .padding(.horizontal, 8)
@@ -148,13 +160,14 @@ private struct ProjectRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: ProjectItem
     let depth: Int
+    let filtering: Bool
     @ObservedObject var workspace: Workspace
     let name: (ProjectNameRequest) -> Void
     let trash: (ProjectItem) -> Void
     @State private var hovered = false
 
     var body: some View {
-        let expanded = workspace.expandedFolders.contains(item.id)
+        let expanded = item.isDirectory && (filtering || workspace.expandedFolders.contains(item.id))
         let selected = !item.isDirectory && workspace.selected == item.url
         Button {
             if item.isDirectory { workspace.toggleFolder(item) }
@@ -237,7 +250,7 @@ private struct ProjectRow: View {
         }
         if expanded, let children = item.children {
             ForEach(children) { child in
-                ProjectRow(item: child, depth: depth + 1, workspace: workspace, name: name, trash: trash)
+                ProjectRow(item: child, depth: depth + 1, filtering: filtering, workspace: workspace, name: name, trash: trash)
             }
         }
     }

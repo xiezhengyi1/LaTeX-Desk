@@ -3,22 +3,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private let accent = Color.primary
-private enum WelcomePhase { case ready, departing, finished }
 
-struct DeskView: View {
+struct WritingView: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject var preferences: EditorPreferences
     var isolated: DeskPane? = nil
-    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @StateObject private var formatTarget = FormatTarget()
     @State private var sidebarEntry = SidebarEntry.files
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var welcomePhase = WelcomePhase.ready
     @State private var rawLog = false
     @AppStorage("workspace.sidebar.visible") private var sidebarVisible = true
     @AppStorage("workspace.sidebar.width") private var sidebarWidth = 214.0
-    @State private var initialSidebarWidth: Double?
 
     private var interfaceScale: CGFloat { preferences.interfaceScale }
 
@@ -33,7 +29,6 @@ struct DeskView: View {
             panel(isolated).frame(minWidth: 280, minHeight: 260)
                 .preferredColorScheme(preferences.theme.colorScheme)
                 .onAppear {
-                    if workspace.reading { workspace.reading = false }
                     if isolated == .pdf { workspace.separatePreview(true) }
                     if isolated == .translation { workspace.translationWindowVisible = true }
                 }
@@ -41,19 +36,7 @@ struct DeskView: View {
                     if isolated == .pdf { workspace.separatePreview(false) }
                     if isolated == .translation { workspace.translationWindowVisible = false }
                 }
-        } else {
-            Group {
-                if workspace.reading { ReadingDesk(library:workspace.library) }
-                else { mainWindow }
-            }.toolbar {
-                ToolbarItem(placement:.principal) {
-                    Picker("模式",selection:$workspace.reading) { Text("写稿").tag(false);Text("阅读").tag(true) }
-                        .pickerStyle(.segmented).fixedSize()
-                }
-            }.onChange(of:workspace.reading) { _, reading in
-                if reading { for pane in DeskPane.allCases { dismissWindow(id:pane.rawValue) } }
-            }
-        }
+        } else { mainWindow }
     }
 
     private func translateSelection(_ text: String) {
@@ -89,62 +72,22 @@ struct DeskView: View {
                     statusBar
                 }
             }
-            if welcomePhase != .finished {
-                WelcomeView(choosing: workspace.choosingFile, opening: workspace.openingProject, departing: welcomePhase == .departing,
-                            openFolder: { workspace.showOpen(.folder) }, openProject: workspace.open)
-                    .allowsHitTesting(workspace.folder == nil && !workspace.openingProject)
-                    .accessibilityHidden(workspace.folder != nil)
-                    .zIndex(1)
-            }
-        }
-        .onChange(of: workspace.folder != nil) { _, opened in
-            guard opened else { welcomePhase = .ready; return }
-            guard welcomePhase == .ready else { return }
-            if reduceMotion {
-                welcomePhase = .finished
-            } else {
-                withAnimation(LaTeXWordmark.flight, completionCriteria: .removed) {
-                    welcomePhase = .departing
-                } completion: {
-                    if workspace.folder != nil { welcomePhase = .finished }
-                }
-            }
         }
         .frame(minWidth: workspace.folder != nil && sidebarVisible ? sidebarWidth + 608 : 620, minHeight: 510)
         .tint(accent)
         .preferredColorScheme(preferences.theme.colorScheme)
         .onAppear {
-            if workspace.folder != nil { welcomePhase = .finished }
             workspace.setPreviewWindowVisible(true)
         }
-        .onDisappear { if !workspace.reading { workspace.setPreviewWindowVisible(false) } }
         .onReceive(workspace.layout.$tree.map(\.panes).removeDuplicates()) { _ in DispatchQueue.main.async { workspace.checkPreview() } }
         .sheet(item: $workspace.diskConflict) { conflict in
             ConflictSheet(conflict: conflict) { workspace.resolveConflict(keepLocal: $0) }
         }
-        .onChange(of: preferences.theme, initial: true) { _, theme in
-            NSApplication.shared.appearance = theme.appearance
-        }
+
         .toolbar {
             if workspace.folder != nil { workspaceToolbar }
         }
-        .fileImporter(
-            isPresented: $workspace.choosingFile,
-            allowedContentTypes: workspace.openTarget == .folder
-                ? [.folder]
-                : [UTType(filenameExtension: "tex") ?? .data],
-            allowsMultipleSelection: false
-        ) { selection in
-            workspace.completeOpen(selection)
-        }
-        .alert("LaTeX Desk", isPresented: Binding(
-            get: { workspace.alert != nil },
-            set: { if !$0 { workspace.alert = nil } }
-        )) {
-            Button("好", role: .cancel) { }
-        } message: {
-            Text(workspace.alert ?? "")
-        }
+
     }
 
     @ToolbarContentBuilder
@@ -229,49 +172,15 @@ struct DeskView: View {
             .accessibilityIdentifier("workspace-title")
     }
 
-    private var sidebarDivider: some View {
-        Color.clear
-            .frame(width: 7)
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .leading) {
-                Rectangle().fill(.separator).frame(width: 1)
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { value in
-                    if initialSidebarWidth == nil { initialSidebarWidth = sidebarWidth }
-                    let origin = initialSidebarWidth ?? sidebarWidth
-                    sidebarWidth = min(350, max(148, origin + value.translation.width))
-                }
-                .onEnded { _ in initialSidebarWidth = nil }
-            )
-            .onHover { over in
-                if over { NSCursor.resizeLeftRight.set() }
-                else { NSCursor.arrow.set() }
-            }
-    }
-
     private var projectSidebar: some View {
-        ZStack(alignment: .leading) {
-            if sidebarVisible {
-                HStack(spacing: 0) {
-                    ProjectSidebar(workspace: workspace, entry: sidebarEntry)
-                        .frame(width: sidebarWidth)
-                    sidebarDivider
-                }
-                .transition(.offset(x: -24).combined(with: .opacity))
-            } else {
-                SidebarRail(layout: workspace.layout) { entry in
-                    sidebarEntry = entry
-                    sidebarVisible = true
-                }
-                .transition(.opacity)
+        CollapsibleSidebar(sidebarVisible: $sidebarVisible, sidebarWidth: $sidebarWidth) {
+            ProjectSidebar(workspace: workspace, entry: sidebarEntry)
+        } rail: {
+            SidebarRail(layout: workspace.layout) { entry in
+                sidebarEntry = entry
+                sidebarVisible = true
             }
         }
-        .frame(width: sidebarVisible ? sidebarWidth + 7 : SidebarRail.width * interfaceScale, alignment: .leading)
-        .clipped()
-        .overlay(alignment: .trailing) { if !sidebarVisible { Divider() } }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: sidebarVisible)
     }
 
     private var editor: some View {

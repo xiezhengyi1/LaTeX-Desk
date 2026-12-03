@@ -34,6 +34,8 @@ struct WelcomeView: View {
     let opening: Bool
     let departing: Bool
     let openFolder: () -> Void
+    let enterWriting: () -> Void
+    let enterReading: () -> Void
     let openProject: (URL) -> Void
 
     @Environment(\.interfaceScale) private var interfaceScale
@@ -50,10 +52,7 @@ struct WelcomeView: View {
                                          departing: !reduceMotion && departing, windowSize: geometry.size)
                                 .animation(reduceMotion ? nil : (departing ? LaTeXWordmark.flight : .smooth(duration: 0.20)),
                                            value: choosing || opening)
-                            Label(opening ? "正在打开项目…" : "打开项目", systemImage: "folder")
-                                .font(.system(size: 14 * interfaceScale, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .opacity(departing ? 0 : 1)
+
                         }
                         .contentShape(Rectangle())
                     }
@@ -62,6 +61,10 @@ struct WelcomeView: View {
                     .accessibilityIdentifier("open-project-wordmark")
                     .help("打开项目文件夹（⌘O）")
 
+                    HStack(spacing:14) {
+                        Button(action:enterWriting) { Label("写稿",systemImage:"square.and.pencil").frame(minWidth:80) }
+                        Button(action:enterReading) { Label("阅读",systemImage:"book").frame(minWidth:80) }
+                    }.controlSize(.large).opacity(departing ? 0 : 1)
                     if !recentProjects.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("最近项目")

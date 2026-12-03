@@ -51,8 +51,12 @@ cp "$sync/LICENSE" "$contents/Resources/SyncTeX-LICENSE"
 for unit in synctex_parser synctex_parser_utils; do
     /usr/bin/clang -O2 -mmacosx-version-min=14.0 -c "$sync/$unit.c" -o "$stage/$unit.o"
 done
+sources=()
+while IFS= read -r -d '' source; do
+    sources+=("$source")
+done < <(find "$root/Sources" -type f -name '*.swift' -print0)
 /usr/bin/swiftc -import-objc-header "$sync/synctex_parser.h" "$stage/synctex_parser.o" "$stage/synctex_parser_utils.o" -lz -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-    "$root"/Sources/*.swift -o "$contents/MacOS/LaTeXDesk"
+    "${sources[@]}" -o "$contents/MacOS/LaTeXDesk"
 
 /usr/bin/codesign --force --sign - "$contents/Resources/bin/tectonic"
 /usr/bin/codesign --force --sign - "$app"

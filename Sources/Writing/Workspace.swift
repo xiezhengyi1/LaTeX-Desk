@@ -126,8 +126,7 @@ final class Workspace: ObservableObject {
     @Published var choosingFile = false
     @Published private(set) var openingProject = false
     private var openingTask: Task<Void, Never>?
-    @Published var reading = false
-    let library = ReadingLibrary()
+    let didOpenProject = PassthroughSubject<Void, Never>()
     let translation = Translation()
     let layout = PaneSettings()
     @Published var pdfTarget: PDFPoint?
@@ -231,6 +230,7 @@ final class Workspace: ObservableObject {
             if hasEdits { status = "已恢复 \(dirtyFiles.count) 份未保存的草稿" }
             startMonitor(root)
             RecentProjects.record(project.url)
+            didOpenProject.send()
         } catch {
             alert = error.localizedDescription
         }
