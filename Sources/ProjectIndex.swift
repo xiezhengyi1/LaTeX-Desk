@@ -1,17 +1,19 @@
 import Foundation
 
 struct NavigationHit: Identifiable {
-    struct ID: Hashable { let url: URL; let line: Int }
+    struct ID: Hashable { let url: URL; let line: Int; let visit: Int }
     let title: String
     let url: URL
     let line: Int
     var level = 0
-    var id: ID { ID(url: url, line: line) }
+    var visit = 0
+    var heading: String?
+    var id: ID { ID(url: url, line: line, visit: visit) }
 }
 
 struct IndexedSource {
     let lines: [String]
-    let titles: [NavigationHit]
+    let outline: [OutlineEntry]
     let labels: [String]
     let citations: [String]
     let textMacros: TextMacroFile
@@ -21,12 +23,12 @@ struct IndexedSource {
 
     init(_ text: String, url: URL) {
         let ns = text as NSString
-        let structure = SourceStructure(text)
+        let structure = SourceStructure(text, indexOutline: true)
         textMacros = TextMacroFile(text, structure: structure)
         lines = structure.lineStarts.map { start in
             ns.substring(with: ns.lineRange(for: NSRange(location: start, length: 0))).trimmingCharacters(in: .newlines)
         }
-        titles = structure.titles.map { NavigationHit(title: $0.title, url: url, line: $0.line, level: $0.level) }
+        outline = structure.outline
         var refs = [String](), cites = [String]()
         for line in lines {
             let line = line as NSString

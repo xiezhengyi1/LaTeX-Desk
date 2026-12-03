@@ -28,7 +28,9 @@ trap 'rm -rf -- "$stage"' EXIT
 app="$stage/LaTeX Desk.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/bin"
+python3 "$root/scripts/tex-bundle.py" "$contents/Resources/texlive.zip"
 cp "$root/Info.plist" "$contents/"
+cp -R "$root/Resources/SVGEditor" "$contents/Resources/"
 cp "$root/ThirdParty/Tectonic-LICENSE" "$contents/Resources/"
 cp "$engine" "$contents/Resources/bin/tectonic"
 

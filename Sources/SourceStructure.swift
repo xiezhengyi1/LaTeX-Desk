@@ -12,25 +12,21 @@ struct SourceFold {
 }
 
 struct SourceStructure {
-    struct Heading {
-        let title: String
-        let level: Int
-        let line: Int
-    }
-
-    let titles: [Heading]
+    let outline: [OutlineEntry]
     let lineStarts: [Int]
     let folds: [SourceFold]
     let foldsByOffset: [Int: SourceFold]
     let length: Int
 
-    private static let levels = ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"]
+    static let levels = ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"]
     private static let verbatim = ["verbatim", "verbatim*", "Verbatim", "Verbatim*", "lstlisting", "minted", "comment", "filecontents", "filecontents*"]
     private static let marker = try! NSRegularExpression(
         pattern: #"(?m)^[\t ]*\\(?<heading>part|chapter|section|subsection|subsubsection|paragraph|subparagraph)(?![\p{L}@])\*?|\\(?<operation>begin|end)[\t ]*\{(?<environment>[^{}\r\n]+)\}|\\verb\*?(?<delimiter>[^A-Za-z\r\n])[^\r\n]*?\k<delimiter>|\\[^A-Za-z\r\n]|%[^\r\n]*"#
     )
 
-    init(_ source: String) {
+    private static let outlineMarker = try! NSRegularExpression(pattern: marker.pattern + "|" + OutlineEntry.directivePattern)
+
+    init(_ source: String, indexOutline: Bool = false) {
         let text = source as NSString
         length = text.length
 
@@ -50,7 +46,7 @@ struct SourceStructure {
             let offset: Int
             let bodyStart: Int
         }
-        var titles: [Heading] = []
+        var outline: [OutlineEntry] = []
         var headings: [(opening: Opening, level: Int)] = []
         var environments: [(opening: Opening, name: String)] = []
         var result: [SourceFold] = []
@@ -80,10 +76,14 @@ struct SourceStructure {
             }
         }
 
-        let matches = Self.marker.matches(in: source, range: NSRange(location: 0, length: text.length))
+        let scanner = indexOutline ? Self.outlineMarker : Self.marker
+        let matches = scanner.matches(in: source, range: NSRange(location: 0, length: text.length))
             .filter { $0.range(withName: "heading").location != NSNotFound ||
-                      $0.range(withName: "operation").location != NSNotFound }
+                      $0.range(withName: "operation").location != NSNotFound ||
+                      (indexOutline && $0.range(withName: "directive").location != NSNotFound) }
+        var titleEnd = 0
         for (index, match) in matches.enumerated() {
+            guard match.range.location >= titleEnd else { continue }
             let literal = environments.last.flatMap { Self.verbatim.contains($0.name) ? $0.name : nil }
             let operationRange = match.range(withName: "operation")
             if operationRange.location != NSNotFound {
@@ -112,19 +112,30 @@ struct SourceStructure {
                 continue
             }
             guard literal == nil else { continue }
+            if indexOutline, match.range(withName: "directive").location != NSNotFound {
+                if let entry = OutlineEntry(directive: match, in: text) { outline.append(entry) }
+                continue
+            }
             let level = Self.levels.firstIndex(of: text.substring(with: match.range(withName: "heading")))!
-            let limit = index + 1 < matches.count ? matches[index + 1].range.location : text.length
+            let nextMarker = matches[(index + 1)...].first {
+                $0.range(withName: "heading").location != NSNotFound || $0.range(withName: "operation").location != NSNotFound
+            }
+            let limit = nextMarker?.range.location ?? text.length
             guard let title = Self.argumentRange(in: text, after: NSMaxRange(match.range), limit: limit) else { continue }
             let end = NSMaxRange(title) + 1
             let start = match.range.location
             let lineIndex = Self.line(at: start, starts: starts)
             let name = text.substring(with: title).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            titles.append(Heading(title: name, level: level, line: lineIndex))
+            titleEnd = end
+            if indexOutline {
+                let starred = text.character(at: NSMaxRange(match.range) - 1) == 42
+                outline.append(.heading(name, level: level, line: lineIndex, starred: starred))
+            }
             closeHeadings(through: level, at: start)
             headings.append((opening(at: start, through: end), level))
         }
         closeHeadings(through: 0, at: text.length)
-        self.titles = titles
+        self.outline = outline
         folds = result.sorted {
             $0.offset == $1.offset ? NSMaxRange($0.body) > NSMaxRange($1.body) : $0.offset < $1.offset
         }

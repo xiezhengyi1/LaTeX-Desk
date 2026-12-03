@@ -50,12 +50,65 @@ struct LineJump: Equatable {
     var caretOnly = false
 }
 
+private struct ProjectToOpen {
+    let url: URL
+    let root: URL
+    let items: [ProjectItem]
+    let entry: URL
+    let source: SourceFile
+
+    init(_ input: URL) throws {
+        url = input.resolvingSymlinksInPath().standardizedFileURL
+        let directory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        root = directory ? url : url.deletingLastPathComponent()
+        let tree = ProjectTree.read(root)
+        try Task.checkCancellation()
+        let files = tree.flatMap(\.fileURLs)
+        if directory {
+            guard let main = Self.chooseMain(in: files, root: root) else {
+                throw NSError(domain: "LaTeXDesk", code: 1, userInfo: [NSLocalizedDescriptionKey: "此目录中没有找到可作为主文件的 .tex。"])
+            }
+            entry = main
+        } else {
+            guard url.pathExtension.lowercased() == "tex" else {
+                throw NSError(domain: "LaTeXDesk", code: 1, userInfo: [NSLocalizedDescriptionKey: "请选择 .tex 文件或包含 .tex 的目录。"])
+            }
+            entry = url
+        }
+        source = try SourceFile(url: entry)
+        items = files.contains(entry) ? tree : tree + [ProjectItem(url: entry, children: nil)]
+    }
+
+    static func chooseMain(in candidates: [URL], root: URL) -> URL? {
+        let tex = candidates.filter { $0.pathExtension.lowercased() == "tex" }
+        return tex.first { $0 == root.appendingPathComponent("main.tex") }
+            ?? tex.first { $0.deletingLastPathComponent() == root && looksLikeMain($0) }
+            ?? tex.first { $0.lastPathComponent == "main.tex" }
+            ?? tex.first { looksLikeMain($0) }
+            ?? tex.first
+    }
+
+    private static func looksLikeMain(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 64 * 1024) else { return false }
+        return String(decoding: data, as: UTF8.self).contains("\\documentclass")
+    }
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     static let extensions: Set<String> = ["tex", "bib", "sty", "cls", "bst", "bbl", "ltx"]
     @Published private(set) var folder: URL?
     @Published private(set) var projectItems: [ProjectItem] = []
     @Published private(set) var expandedFolders: Set<URL> = []
+    @Published var foldedHeadings = Set<OutlineRow.Key>()
+    @Published var figureLinks = [String: FigurePublication]() {
+        didSet {
+            guard let folder, oldValue != figureLinks, let data = try? JSONEncoder().encode(figureLinks) else { return }
+            UserDefaults.standard.set(data, forKey: "figureLinks." + folder.path)
+        }
+    }
     @Published private(set) var main: URL?
     @Published private(set) var selected: URL?
     @Published private(set) var sources: [URL: SourceFile] = [:]
@@ -71,6 +124,10 @@ final class Workspace: ObservableObject {
     @Published var alert: String?
     @Published var openTarget: OpenTarget = .folder
     @Published var choosingFile = false
+    @Published private(set) var openingProject = false
+    private var openingTask: Task<Void, Never>?
+    @Published var reading = false
+    let library = ReadingLibrary()
     let translation = Translation()
     let layout = PaneSettings()
     @Published var pdfTarget: PDFPoint?
@@ -117,29 +174,30 @@ final class Workspace: ObservableObject {
 
     func open(_ input: URL) {
         guard !building else { return }
-        let url = input.resolvingSymlinksInPath().standardizedFileURL
+        if folder != nil {
+            finishOpen(Result { try ProjectToOpen(input) })
+            return
+        }
+        openingTask?.cancel()
+        openingProject = true
+        openingTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = Result { try ProjectToOpen(input) }
+            await self?.finishOpen(result)
+        }
+    }
+
+    private func finishOpen(_ result: Result<ProjectToOpen, Error>) {
+        guard !Task.isCancelled else { return }
+        openingTask = nil
+        openingProject = false
         do {
-            let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-            let root = isDirectory ? url : url.deletingLastPathComponent()
-            let items = ProjectTree.read(root)
-            let candidates = items.flatMap(\.fileURLs)
-            let entry: URL
-            if isDirectory {
-                guard let proposed = chooseMain(in: candidates, root: root) else {
-                    throw workspaceError("此目录中没有找到可作为主文件的 .tex。")
-                }
-                entry = proposed
-            } else {
-                guard url.pathExtension.lowercased() == "tex" else {
-                    throw workspaceError("请选择 .tex 文件或包含 .tex 的目录。")
-                }
-                entry = url
-            }
-            // Validate the replacement before asking to discard the current buffers.
-            _ = try SourceFile(url: entry)
+            let project = try result.get()
+            let root = project.root, entry = project.entry
+            // Saving a previous workspace can change the file we are about to open.
             guard confirmClose() else { return }
-            let initial = try SourceFile(url: entry)
+            let initial = folder == nil ? project.source : try SourceFile(url: entry)
             folder = root
+            figureLinks = FigurePublication.load(for: root)
             main = entry
             monitorTask?.cancel()
             editingIndex.values.forEach { $0.cancel() }
@@ -163,7 +221,7 @@ final class Workspace: ObservableObject {
             foldedBlocks.removeAll()
             selected = entry
             selectionLine = 1
-            projectItems = candidates.contains(entry) ? items : items + [ProjectItem(url: entry, children: nil)]
+            projectItems = project.items
             expandedFolders = []
             reveal(entry)
             jump = nil
@@ -172,7 +230,7 @@ final class Workspace: ObservableObject {
             for (file, source) in sources where source.isDirty { scheduleIndex(file, text: source.text) }
             if hasEdits { status = "已恢复 \(dirtyFiles.count) 份未保存的草稿" }
             startMonitor(root)
-            RecentProjects.record(url)
+            RecentProjects.record(project.url)
         } catch {
             alert = error.localizedDescription
         }
@@ -208,6 +266,7 @@ final class Workspace: ObservableObject {
     }
 
     private func scheduleIndex(_ file: URL, text: String) {
+        guard Self.extensions.contains(file.pathExtension.lowercased()) else { return }
         editingIndex[file]?.cancel()
         editingIndex[file] = Task {
             try? await Task.sleep(for: .milliseconds(220))
@@ -286,7 +345,11 @@ final class Workspace: ObservableObject {
 
     @discardableResult
     func saveAll() -> Bool {
-        let pending = dirtyFiles.sorted { $0.path < $1.path }
+        save(files: dirtyFiles)
+    }
+
+    private func save(files: [URL]) -> Bool {
+        let pending = files.sorted { $0.path < $1.path }
         do {
             // Check every file for external changes before writing any file.
             for url in pending {
@@ -322,7 +385,7 @@ final class Workspace: ObservableObject {
     }
 
     func saveAndCompile() {
-        guard let current = main, let selected, saveAll() else { return }
+        guard saveAll(), let current = main, let selected else { return }
         do {
             let target = try TeXRoot.resolve(selected: selected, current: current, files: projectItems.flatMap(\.fileURLs), sources: sources)
             if target != current {
@@ -346,13 +409,6 @@ final class Workspace: ObservableObject {
         building = true
         status = "正在编译 \(main.lastPathComponent)…"
         Task {
-            let job = await Task.detached(priority: .userInitiated) {
-                Result { () -> BuildResult in
-                    var result = try TeXCompiler.compile(main: main, output: output, control: control)
-                    result.previewIndex = result.pdf.flatMap { PreviewIndex.read($0, previous: previousIndex) }
-                    return result
-                }
-            }.value
             defer {
                 building = false
                 buildControl = nil
@@ -362,6 +418,30 @@ final class Workspace: ObservableObject {
                 if next == .saved { compileSavedFiles() }
                 else if next == .automatic { requestAutoBuild() }
             }
+            do {
+                try await refreshFigurePublications(control: control)
+                guard !control.wasCancelled, queuedBuild != .saved, self.main == main else { throw CancellationError() }
+            } catch is CancellationError {
+                status = "编译已停止"
+                return
+            } catch {
+                if queuedBuild == .saved { return }
+                let message = error.localizedDescription
+                result = BuildResult(pdf: nil, log: message, diagnostics: [
+                    BuildDiagnostic(level: .error, message: message, source: nil, line: nil)
+                ])
+                status = "论文插图更新失败"
+                showLog = true
+                return
+            }
+            status = "正在编译 \(main.lastPathComponent)…"
+            let job = await Task.detached(priority: .userInitiated) {
+                Result { () -> BuildResult in
+                    var result = try TeXCompiler.compile(main: main, output: output, control: control)
+                    result.previewIndex = result.pdf.flatMap { PreviewIndex.read($0, previous: previousIndex) }
+                    return result
+                }
+            }.value
             if control.wasCancelled {
                 discardOutput(output)
                 status = "编译已停止"
@@ -555,8 +635,9 @@ final class Workspace: ObservableObject {
     func relativePath(_ url: URL) -> String {
         guard let folder else { return url.lastPathComponent }
         let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
-        guard url.path.hasPrefix(prefix) else { return url.lastPathComponent }
-        return String(url.path.dropFirst(prefix.count))
+        let path = url.path.hasPrefix(prefix) ? url.path : url.resolvingSymlinksInPath().standardizedFileURL.path
+        guard path.hasPrefix(prefix) else { return url.lastPathComponent }
+        return String(path.dropFirst(prefix.count))
     }
 
     private func resetBuild() {
@@ -570,7 +651,8 @@ final class Workspace: ObservableObject {
     }
 
     static func isEditable(_ url: URL) -> Bool {
-        extensions.contains(url.pathExtension.lowercased())
+        let ext = url.pathExtension.lowercased()
+        return ["svg", "txt", "md"].contains(ext) || extensions.contains(ext)
     }
 
     func toggleFolder(_ item: ProjectItem) {
@@ -592,6 +674,139 @@ final class Workspace: ObservableObject {
         projectItems = ProjectTree.read(folder)
     }
 
+    var figureDirectory: URL? {
+        projectItems.first { $0.isDirectory && $0.name == "figures" }?.url ?? folder
+    }
+
+    func createSVG(named name: String) throws {
+        guard let directory = figureDirectory else { return }
+        try createItem(.svg, named: name, in: directory)
+    }
+
+    func recordFigureWrite(_ url: URL) { ownWrites[url] = FileStamp(url) }
+
+    func checkProjectLocation(_ url: URL, allowRoot: Bool) throws {
+        guard let folder, ProjectFileActions.contains(folder, url.resolvingSymlinksInPath().standardizedFileURL),
+              allowRoot || folder.path != url.path else { throw ProjectFileActions.error("此项目路径已发生变化，请刷新文件列表。") }
+    }
+
+    func createItem(_ kind: NewProjectItem, named name: String, in directory: URL) throws {
+        try checkProjectLocation(directory, allowRoot: true)
+        let folder = kind == .directory
+        var url = try ProjectFileActions.destination(name: name, in: directory, folder: folder)
+        if kind == .svg && url.pathExtension.lowercased() != "svg" { url.appendPathExtension("svg") }
+        if kind == .file && url.pathExtension.isEmpty { url.appendPathExtension("tex") }
+        if folder {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        } else {
+            let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"450\" viewBox=\"0 0 800 450\">\n</svg>\n"
+            try Data((url.pathExtension.lowercased() == "svg" ? svg : "").utf8).write(to: url, options: .withoutOverwriting)
+            ownWrites[url] = FileStamp(url)
+        }
+        refreshFiles()
+        reveal(url)
+        if folder { expandedFolders.insert(url) }
+        else {
+            if main == nil && url.pathExtension.lowercased() == "tex" { main = url }
+            select(url)
+            layout.show(.source)
+        }
+    }
+
+    func copyItems(_ urls: [URL], into directory: URL, duplicate: Bool = false) throws {
+        guard !urls.isEmpty else { return }
+        try checkProjectLocation(directory, allowRoot: true)
+        defer { refreshFiles() }
+        let copies = try ProjectFileActions.copy(urls, into: directory, asDuplicate: duplicate)
+        if let first = copies.first { reveal(first) }
+    }
+
+    func rename(_ item: ProjectItem, to name: String) throws {
+        guard !building else { throw ProjectFileActions.error("请在编译结束后重命名。") }
+        try checkProjectLocation(item.url, allowRoot: false)
+        let destination = try ProjectFileActions.destination(name: name, in: item.url.deletingLastPathComponent(), folder: item.isDirectory)
+        guard item.name != destination.lastPathComponent else { return }
+        if !item.isDirectory && !Self.isEditable(destination), sources[item.url]?.isDirty == true {
+            guard save(files: [item.url]) else { return }
+        }
+        try FileManager.default.moveItem(at: item.url, to: destination)
+        updatePaths(after: item.url, destination: destination)
+    }
+
+    func move(_ item: ProjectItem, into directory: URL) throws {
+        guard !building else { throw ProjectFileActions.error("请在编译结束后移动。") }
+        try checkProjectLocation(directory, allowRoot: true)
+        try checkProjectLocation(item.url, allowRoot: false)
+        let destination = directory.appendingPathComponent(item.name, isDirectory: item.isDirectory)
+        guard destination.standardizedFileURL != item.url.standardizedFileURL else { return }
+        guard !ProjectFileActions.contains(item.url, directory.resolvingSymlinksInPath()) else {
+            throw ProjectFileActions.error("不能将文件夹移入其自身。")
+        }
+        try FileManager.default.moveItem(at: item.url, to: destination)
+        updatePaths(after: item.url, destination: destination)
+        reveal(destination)
+    }
+
+    func trash(_ item: ProjectItem) throws {
+        guard !building else { throw ProjectFileActions.error("请在编译结束后移到废纸篓。") }
+        try checkProjectLocation(item.url, allowRoot: false)
+        let pending = dirtyFiles.filter { ProjectFileActions.contains(item.url, $0) }
+        guard pending.isEmpty || save(files: pending) else { return }
+        try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+        updatePaths(after: item.url, destination: nil)
+    }
+
+    private func updatePaths(after old: URL, destination: URL?) {
+        guard let folder else { return }
+        func mapped(_ url: URL) -> URL? {
+            guard ProjectFileActions.contains(old, url) else { return url }
+            guard let destination else { return nil }
+            if url.path == old.path { return destination }
+            let suffix = String(url.path.dropFirst(old.path.count + 1))
+            return destination.appendingPathComponent(suffix, isDirectory: url.hasDirectoryPath)
+        }
+
+        monitorTask?.cancel()
+        var links = [String: FigurePublication]()
+        for (key, link) in figureLinks {
+            guard let svg = mapped(folder.appendingPathComponent(key)), svg.pathExtension.lowercased() == "svg",
+                  let pdf = mapped(folder.appendingPathComponent(link.pdf)), pdf.pathExtension.lowercased() == "pdf" else { continue }
+            links[relativePath(svg)] = FigurePublication(pdf: relativePath(pdf), sourceHash: link.sourceHash, pdfHash: link.pdfHash)
+        }
+        figureLinks = links
+        let moved = sources.keys.filter { ProjectFileActions.contains(old, $0) }
+        for file in moved {
+            editingIndex.removeValue(forKey: file)?.cancel()
+            let buffer = sources.removeValue(forKey: file)!
+            if let url = mapped(file), Self.isEditable(url) {
+                sources[url] = buffer
+                if buffer.isDirty { persistDraft(url, buffer); scheduleIndex(url, text: buffer.text) }
+            }
+            DraftStore.remove(file, root: folder)
+        }
+        for file in index.keys.filter({ ProjectFileActions.contains(old, $0) }) { index.removeValue(forKey: file) }
+        for file in foldedBlocks.keys.filter({ ProjectFileActions.contains(old, $0) }) {
+            let folds = foldedBlocks.removeValue(forKey: file)
+            if let url = mapped(file) { foldedBlocks[url] = folds }
+        }
+        expandedFolders = Set(expandedFolders.compactMap(mapped))
+        conflictingFiles = Set(conflictingFiles.compactMap(mapped))
+        approvedMissing = Set(approvedMissing.compactMap(mapped))
+        ownWrites = ownWrites.filter { !ProjectFileActions.contains(old, $0.key) }
+        if let issue = diskConflict, ProjectFileActions.contains(old, issue.url) { diskConflict = nil }
+        if let jump, ProjectFileActions.contains(old, jump.source) { self.jump = nil }
+        let previousMain = main
+        refreshFiles()
+        main = main.flatMap(mapped).flatMap { $0.pathExtension.lowercased() == "tex" ? $0 : nil }
+            ?? ProjectToOpen.chooseMain(in: projectItems.flatMap(\.fileURLs), root: folder)
+        if previousMain != main { resetBuild() }
+        if let current = selected, ProjectFileActions.contains(old, current) {
+            selected = nil
+            if let next = mapped(current) ?? main { select(next) }
+        }
+        startMonitor(folder)
+    }
+
     private func reveal(_ file: URL) {
         let directories = relativePath(file).split(separator: "/").dropLast()
         guard var parent = folder else { return }
@@ -599,25 +814,5 @@ final class Workspace: ObservableObject {
             parent = parent.appendingPathComponent(String(component), isDirectory: true).standardizedFileURL
             expandedFolders.insert(parent)
         }
-    }
-
-    private func chooseMain(in candidates: [URL], root: URL) -> URL? {
-        let tex = candidates.filter { $0.pathExtension.lowercased() == "tex" }
-        return tex.first { $0 == root.appendingPathComponent("main.tex") }
-            ?? tex.first { $0.deletingLastPathComponent() == root && looksLikeMain($0) }
-            ?? tex.first { $0.lastPathComponent == "main.tex" }
-            ?? tex.first { looksLikeMain($0) }
-            ?? tex.first
-    }
-
-    private func looksLikeMain(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 64 * 1024) else { return false }
-        return String(decoding: data, as: UTF8.self).contains("\\documentclass")
-    }
-
-    private func workspaceError(_ description: String) -> NSError {
-        NSError(domain: "LaTeXDesk", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
     }
 }

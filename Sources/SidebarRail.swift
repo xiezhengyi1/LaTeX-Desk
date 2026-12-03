@@ -3,6 +3,7 @@ import SwiftUI
 enum SidebarEntry { case files, outline, search }
 
 struct SidebarRail: View {
+    static let width: CGFloat = 46
     @Environment(\.interfaceScale) private var interfaceScale
     @ObservedObject var layout: PaneSettings
     let reveal: (SidebarEntry) -> Void
@@ -21,7 +22,7 @@ struct SidebarRail: View {
                     .accessibilityValue(visible ? "已显示" : "已隐藏")
             }
             Spacer()
-        }.padding(.top,8).frame(width: 46 * interfaceScale)
+        }.padding(.top,8).frame(width: Self.width * interfaceScale)
             .background(Color(nsColor:.controlBackgroundColor))
             .accessibilityIdentifier("collapsed-sidebar")
     }

@@ -45,7 +45,7 @@ struct LaTeXDesk: App {
     var body: some Scene {
         Window("LaTeX Desk", id: "workspace") {
             DeskView(workspace: delegate.workspace, preferences: delegate.preferences)
-                .onOpenURL { delegate.workspace.open($0) }
+                .onOpenURL { delegate.workspace.reading = false; delegate.workspace.open($0) }
         }
         .defaultSize(width: 1220, height: 790)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
@@ -58,12 +58,7 @@ struct LaTeXDesk: App {
                     }.keyboardShortcut(action.key, modifiers: action.modifiers)
                 }
             }
-            CommandGroup(replacing: .newItem) {
-                Button("打开项目文件夹…") { delegate.workspace.showOpen(.folder) }
-                    .keyboardShortcut("o", modifiers: .command)
-                Button("打开 .tex 文件…") { delegate.workspace.showOpen(.source) }
-                    .keyboardShortcut("o", modifiers: [.command, .option])
-            }
+            FileModeCommands(workspace:delegate.workspace)
             CommandGroup(after: .textEditing) {
                 Button("翻译选中文字") {
                     if !NSApp.sendAction(#selector(DeskSelectionTranslating.translateDeskSelection(_:)), to: nil, from: nil) {
@@ -71,16 +66,29 @@ struct LaTeXDesk: App {
                     }
                 }.keyboardShortcut("t", modifiers: .command)
             }
-            CommandGroup(replacing: .saveItem) {
-                Button("保存并编译") { delegate.workspace.saveAndCompile() }
-                    .keyboardShortcut("s", modifiers: .command)
-                Button("导出 PDF…") { delegate.workspace.exportPDF() }
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-            }
+
         }
         Window("源码", id: "source") { DeskView(workspace: delegate.workspace, preferences: delegate.preferences, isolated: .source) }
         Window("PDF 预览", id: "pdf") { DeskView(workspace: delegate.workspace, preferences: delegate.preferences, isolated: .pdf) }
         Window("翻译", id: "translation") { DeskView(workspace: delegate.workspace, preferences: delegate.preferences, isolated: .translation) }
+    }
+}
+
+struct FileModeCommands: Commands {
+    @ObservedObject var workspace:Workspace
+    var body:some Commands {
+        CommandGroup(replacing:.newItem) {
+            Button(workspace.reading ? "导入 PDF…" : "打开项目文件夹…") {
+                if workspace.reading {workspace.library.choose()} else {workspace.showOpen(.folder)}
+            }.keyboardShortcut("o",modifiers:.command)
+            if !workspace.reading {
+                Button("打开 .tex 文件…") {workspace.showOpen(.source)}.keyboardShortcut("o",modifiers:[.command,.option])
+            }
+        }
+        CommandGroup(replacing:.saveItem) {
+            if !workspace.reading {Button("保存并编译"){workspace.saveAndCompile()}.keyboardShortcut("s",modifiers:.command)}
+            Button("导出 PDF…"){if workspace.reading {workspace.library.export()} else {workspace.exportPDF()}}.keyboardShortcut("e",modifiers:[.command,.shift])
+        }
     }
 }
 

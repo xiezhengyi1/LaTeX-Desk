@@ -3,14 +3,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private let accent = Color.primary
+private enum WelcomePhase { case ready, departing, finished }
 
 struct DeskView: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject var preferences: EditorPreferences
     var isolated: DeskPane? = nil
+    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @StateObject private var formatTarget = FormatTarget()
     @State private var sidebarEntry = SidebarEntry.files
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var welcomePhase = WelcomePhase.ready
     @State private var rawLog = false
     @AppStorage("workspace.sidebar.visible") private var sidebarVisible = true
     @AppStorage("workspace.sidebar.width") private var sidebarWidth = 214.0
@@ -29,6 +33,7 @@ struct DeskView: View {
             panel(isolated).frame(minWidth: 280, minHeight: 260)
                 .preferredColorScheme(preferences.theme.colorScheme)
                 .onAppear {
+                    if workspace.reading { workspace.reading = false }
                     if isolated == .pdf { workspace.separatePreview(true) }
                     if isolated == .translation { workspace.translationWindowVisible = true }
                 }
@@ -36,7 +41,19 @@ struct DeskView: View {
                     if isolated == .pdf { workspace.separatePreview(false) }
                     if isolated == .translation { workspace.translationWindowVisible = false }
                 }
-        } else { mainWindow }
+        } else {
+            Group {
+                if workspace.reading { ReadingDesk(library:workspace.library) }
+                else { mainWindow }
+            }.toolbar {
+                ToolbarItem(placement:.principal) {
+                    Picker("模式",selection:$workspace.reading) { Text("写稿").tag(false);Text("阅读").tag(true) }
+                        .pickerStyle(.segmented).fixedSize()
+                }
+            }.onChange(of:workspace.reading) { _, reading in
+                if reading { for pane in DeskPane.allCases { dismissWindow(id:pane.rawValue) } }
+            }
+        }
     }
 
     private func translateSelection(_ text: String) {
@@ -55,39 +72,52 @@ struct DeskView: View {
     }
 
     private var mainWindow: some View {
-        VStack(spacing: 0) {
-            if workspace.folder == nil {
-                emptyWorkspace
-            } else {
-                HStack(spacing: 0) {
-                    if sidebarVisible {
-                        ProjectSidebar(workspace: workspace, entry: sidebarEntry)
-                            .frame(width: sidebarWidth)
-                        sidebarDivider
-                    } else {
-                        SidebarRail(layout: workspace.layout) { entry in
-                            sidebarEntry = entry
-                            sidebarVisible = true
-                        }
-                        Divider()
+        ZStack {
+            if workspace.folder != nil {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        projectSidebar
+                        PaneLayout(settings: workspace.layout) { panel($0) }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    PaneLayout(settings: workspace.layout) { panel($0) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxHeight: .infinity)
-                if workspace.showLog, let result = workspace.result {
+                    .frame(maxHeight: .infinity)
+                    if workspace.showLog, let result = workspace.result {
+                        Divider()
+                        diagnostics(result).frame(height: 185)
+                    }
                     Divider()
-                    diagnostics(result).frame(height: 185)
+                    statusBar
                 }
-                Divider()
-                statusBar
+            }
+            if welcomePhase != .finished {
+                WelcomeView(choosing: workspace.choosingFile, opening: workspace.openingProject, departing: welcomePhase == .departing,
+                            openFolder: { workspace.showOpen(.folder) }, openProject: workspace.open)
+                    .allowsHitTesting(workspace.folder == nil && !workspace.openingProject)
+                    .accessibilityHidden(workspace.folder != nil)
+                    .zIndex(1)
+            }
+        }
+        .onChange(of: workspace.folder != nil) { _, opened in
+            guard opened else { welcomePhase = .ready; return }
+            guard welcomePhase == .ready else { return }
+            if reduceMotion {
+                welcomePhase = .finished
+            } else {
+                withAnimation(LaTeXWordmark.flight, completionCriteria: .removed) {
+                    welcomePhase = .departing
+                } completion: {
+                    if workspace.folder != nil { welcomePhase = .finished }
+                }
             }
         }
         .frame(minWidth: workspace.folder != nil && sidebarVisible ? sidebarWidth + 608 : 620, minHeight: 510)
         .tint(accent)
         .preferredColorScheme(preferences.theme.colorScheme)
-        .onAppear { workspace.setPreviewWindowVisible(true) }
-        .onDisappear { workspace.setPreviewWindowVisible(false) }
+        .onAppear {
+            if workspace.folder != nil { welcomePhase = .finished }
+            workspace.setPreviewWindowVisible(true)
+        }
+        .onDisappear { if !workspace.reading { workspace.setPreviewWindowVisible(false) } }
         .onReceive(workspace.layout.$tree.map(\.panes).removeDuplicates()) { _ in DispatchQueue.main.async { workspace.checkPreview() } }
         .sheet(item: $workspace.diskConflict) { conflict in
             ConflictSheet(conflict: conflict) { workspace.resolveConflict(keepLocal: $0) }
@@ -216,8 +246,27 @@ struct DeskView: View {
             }
     }
 
-    private var emptyWorkspace: some View {
-        WelcomeView(openFolder: { workspace.showOpen(.folder) }, openProject: workspace.open)
+    private var projectSidebar: some View {
+        ZStack(alignment: .leading) {
+            if sidebarVisible {
+                HStack(spacing: 0) {
+                    ProjectSidebar(workspace: workspace, entry: sidebarEntry)
+                        .frame(width: sidebarWidth)
+                    sidebarDivider
+                }
+                .transition(.offset(x: -24).combined(with: .opacity))
+            } else {
+                SidebarRail(layout: workspace.layout) { entry in
+                    sidebarEntry = entry
+                    sidebarVisible = true
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(width: sidebarVisible ? sidebarWidth + 7 : SidebarRail.width * interfaceScale, alignment: .leading)
+        .clipped()
+        .overlay(alignment: .trailing) { if !sidebarVisible { Divider() } }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: sidebarVisible)
     }
 
     private var editor: some View {
@@ -225,8 +274,12 @@ struct DeskView: View {
             fileHeader
             Divider()
             if let file = workspace.selected {
-                if let source = workspace.sources[file] {
+                if file.pathExtension.lowercased() == "svg", workspace.sources[file] != nil {
+                    SVGEditor(workspace: workspace, file: file, fontSize: preferences.fontSize)
+                        .id(file)
+                } else if let source = workspace.sources[file] {
                     FormatBar(target: formatTarget)
+                        .zIndex(1)
                     Divider()
                     SourceEditor(
                         formatTarget: formatTarget,
@@ -276,7 +329,7 @@ struct DeskView: View {
                         .accessibilityHidden(true)
                 }
                 HStack(spacing: 6) {
-                    Image(systemName: Workspace.isEditable(file) ? "doc.text" : "doc")
+                    Image(systemName: ProjectItem.fileSymbol(file))
                         .foregroundStyle(.secondary)
                     Text(file.lastPathComponent).fontWeight(.medium)
                         .lineLimit(1)
@@ -295,12 +348,12 @@ struct DeskView: View {
                 if workspace.conflictingFiles.contains(file) {
                     Button("比较版本") { workspace.reviewConflict(file) }.buttonStyle(.borderless)
                 }
-                if Workspace.isEditable(file), workspace.pdf != nil {
+                if Workspace.extensions.contains(file.pathExtension.lowercased()), workspace.pdf != nil {
                     Button { workspace.forward(file, line: workspace.selectionLine) } label: {
                         Image(systemName: "scope")
                     }.buttonStyle(.borderless).help("在 PDF 中定位当前行（⌘点击源码）")
                 }
-                if !Workspace.isEditable(file) {
+                if !Workspace.extensions.contains(file.pathExtension.lowercased()) {
                     Button { NSWorkspace.shared.open(file) } label: {
                         Image(systemName: "arrow.up.right.square")
                     }
@@ -327,7 +380,9 @@ struct DeskView: View {
                     .modifier(DockGrabRegion(pane: .pdf))
                     .help(workspace.main.map { workspace.relativePath($0) } ?? "PDF 预览")
                 Spacer().frame(maxHeight: .infinity).modifier(DockGrabRegion(pane: .pdf))
-                if workspace.building { ProgressView().controlSize(.small) }
+                if workspace.building, workspace.pdf != nil {
+                    Text("正在编译").font(.system(size: 11 * interfaceScale)).foregroundStyle(.secondary)
+                }
                 if let pdf = workspace.pdf {
                     Button {
                         NSWorkspace.shared.open(pdf)
@@ -351,15 +406,35 @@ struct DeskView: View {
             .frame(height: max(32, 36 * interfaceScale))
             .background(Color(nsColor: .textBackgroundColor))
             Divider()
+                .overlay {
+                    if workspace.building, workspace.pdf != nil {
+                        LoadingInk(lineWidths: [1], thickness: 2)
+                            .frame(height: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
             if let pdf = workspace.pdf {
                 PDFPane(url: pdf, temporary: true, index: workspace.previewIndex, target: workspace.pdfTarget, onReverse: workspace.reverse,
                         onTranslate: translateSelection)
                     .accessibilityIdentifier("pdf-preview")
             } else {
                 VStack(spacing: 9) {
-                    Image(systemName: "doc")
-                        .font(.system(size: 32 * interfaceScale, weight: .ultraLight))
-                        .foregroundStyle(.secondary)
+                    if workspace.building {
+                        RoundedRectangle(cornerRadius: 4 * interfaceScale)
+                            .fill(Color(nsColor: .textBackgroundColor))
+                            .overlay { RoundedRectangle(cornerRadius: 4 * interfaceScale).strokeBorder(.secondary.opacity(0.32)) }
+                            .overlay(alignment: .topLeading) {
+                                LoadingInk(lineWidths: [0.68, 1, 0.94, 0.78], thickness: 3 * interfaceScale)
+                                    .frame(height: 34 * interfaceScale)
+                                    .padding(9 * interfaceScale)
+                            }
+                            .frame(width: 62 * interfaceScale, height: 78 * interfaceScale)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "doc")
+                            .font(.system(size: 32 * interfaceScale, weight: .ultraLight))
+                            .foregroundStyle(.secondary)
+                    }
                     Text(workspace.building ? "正在生成 PDF" : "编译后显示 PDF")
                         .font(.system(size: 14 * interfaceScale))
                         .foregroundStyle(.secondary)
@@ -442,7 +517,7 @@ struct DeskView: View {
                 .lineLimit(1)
                 .accessibilityIdentifier("build-status")
             Spacer()
-            if let selected = workspace.selected, Workspace.isEditable(selected) { Text("第 \(workspace.selectionLine) 行") }
+            if let selected = workspace.selected, Workspace.extensions.contains(selected.pathExtension.lowercased()) { Text("第 \(workspace.selectionLine) 行") }
             if workspace.hasEdits { Text("\(workspace.dirtyFiles.count) 个文件未保存") }
         }
         .font(.system(size: 11 * interfaceScale))

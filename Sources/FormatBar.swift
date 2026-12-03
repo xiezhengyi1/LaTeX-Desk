@@ -36,8 +36,9 @@ enum TeXFormat: String, CaseIterable, Identifiable {
     }
 
     var hint: String {
-        let extra = modifiers.contains(.shift) ? "⇧" : modifiers.contains(.control) ? "⌃" : ""
-        return "\(title)  \(extra)⌘\(String(key.character).uppercased())"
+        let symbols: [(EventModifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let chord = symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + String(key.character).uppercased()
+        return "\(title)  \(chord)"
     }
     @ViewBuilder var toolbarLabel: some View {
         switch self {
@@ -127,8 +128,16 @@ enum TeXFormat: String, CaseIterable, Identifiable {
 
 @MainActor final class FormatTarget: ObservableObject { weak var view: NSTextView? }
 
+private struct HoveredFormatAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct FormatBar: View {
     @Environment(\.interfaceScale) private var interfaceScale
+    @State private var hovered: TeXFormat?
     let target: FormatTarget
     private let actions: [TeXFormat] = [
         .bold, .italic, .section, .subsection, .subsubsection,
@@ -150,8 +159,15 @@ struct FormatBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(action.hint)
                 .accessibilityLabel(action.title)
+                .accessibilityHint(Text(verbatim: action.hint))
+                .onHover { inside in
+                    if inside { hovered = action }
+                    else if hovered == action { hovered = nil }
+                }
+                .anchorPreference(key: HoveredFormatAnchor.self, value: .bounds) {
+                    hovered == action ? $0 : nil
+                }
             }
         }
         .frame(maxWidth: (width + gap) * CGFloat(actions.count) - gap)
@@ -161,5 +177,26 @@ struct FormatBar: View {
         .font(.system(size: 12 * interfaceScale))
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(nsColor: .textBackgroundColor))
+        .overlayPreferenceValue(HoveredFormatAnchor.self) { anchor in
+            if let hovered, let anchor {
+                GeometryReader { bar in
+                    let button = bar[anchor]
+                    let width = bar.size.width
+                    Text(verbatim: hovered.hint)
+                        .font(.system(size: 12 * interfaceScale))
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                        .visualEffect { label, geometry in
+                            let x = min(button.midX - geometry.size.width / 2, width - geometry.size.width - 3)
+                            return label.offset(x: max(3, x), y: button.maxY + 3)
+                        }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
     }
 }

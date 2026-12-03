@@ -1,0 +1,40 @@
+name: macOS release
+on:
+  push:
+    branches: [main]
+    paths: ['Info.plist', '.github/workflows/release.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Apple silicon app
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          echo "RELEASE_TAG=v$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)" >> "$GITHUB_ENV"
+          curl -fsSL --retry 4 'https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-aarch64-apple-darwin.tar.gz' -o "$RUNNER_TEMP/engine.tar.gz"
+          echo "a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667  $RUNNER_TEMP/engine.tar.gz" | shasum -a 256 -c -
+          tar -xf "$RUNNER_TEMP/engine.tar.gz" -C "$RUNNER_TEMP"
+          TECTONIC_BIN="$RUNNER_TEMP/tectonic" ./scripts/build.sh
+      - name: Verify offline fonts and compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          printf '%s\n' '\documentclass{article}' '\usepackage[T1]{fontenc}' '\usepackage{charter}' '\begin{document}' 'Charter \emph{Italic}. $x^2$' '\end{document}' > smoke.tex
+          "$GITHUB_WORKSPACE/dist/LaTeX Desk.app/Contents/MacOS/LaTeXDesk" --check "$PWD/smoke.tex" "$PWD/out"
+          test -s out/smoke.pdf
+      - name: Publish verified disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/package-dmg.sh
+          gh release create "$RELEASE_TAG" dist/*.dmg --target "$GITHUB_SHA" --title "LaTeX Desk $RELEASE_TAG" --notes-file RELEASE.md

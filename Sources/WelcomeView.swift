@@ -30,10 +30,14 @@ enum RecentProjects {
 }
 
 struct WelcomeView: View {
+    let choosing: Bool
+    let opening: Bool
+    let departing: Bool
     let openFolder: () -> Void
     let openProject: (URL) -> Void
 
     @Environment(\.interfaceScale) private var interfaceScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recentProjects: [URL] = []
 
     var body: some View {
@@ -42,14 +46,18 @@ struct WelcomeView: View {
                 VStack(spacing: 24) {
                     Button(action: openFolder) {
                         VStack(spacing: 20) {
-                            LaTeXWordmark()
-                            Label("打开项目", systemImage: "folder")
+                            LaTeXWordmark(preparing: !reduceMotion && (choosing || opening),
+                                         departing: !reduceMotion && departing, windowSize: geometry.size)
+                                .animation(reduceMotion ? nil : (departing ? LaTeXWordmark.flight : .smooth(duration: 0.20)),
+                                           value: choosing || opening)
+                            Label(opening ? "正在打开项目…" : "打开项目", systemImage: "folder")
                                 .font(.system(size: 14 * interfaceScale, weight: .medium))
                                 .foregroundStyle(.secondary)
+                                .opacity(departing ? 0 : 1)
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WelcomePressStyle())
                     .accessibilityLabel("打开项目文件夹")
                     .accessibilityIdentifier("open-project-wordmark")
                     .help("打开项目文件夹（⌘O）")
@@ -76,12 +84,13 @@ struct WelcomeView: View {
                                     .padding(.vertical, 5 * interfaceScale)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(WelcomePressStyle())
                                 .help(project.path)
                                 .accessibilityIdentifier("recent-project")
                             }
                         }
                         .frame(maxWidth: 480)
+                        .opacity(departing ? 0 : 1)
                     }
                 }
                 .frame(maxWidth: 800)
@@ -90,7 +99,7 @@ struct WelcomeView: View {
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color(nsColor: .textBackgroundColor).opacity(departing ? 0 : 1))
         .onAppear(perform: refreshRecents)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshRecents()
@@ -99,5 +108,16 @@ struct WelcomeView: View {
 
     private func refreshRecents() {
         recentProjects = RecentProjects.available()
+    }
+}
+
+private struct WelcomePressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

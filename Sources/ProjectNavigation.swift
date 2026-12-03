@@ -8,28 +8,9 @@ struct ProjectNavigation: View {
     @State private var query = ""
     @FocusState private var searchFocus: Bool
 
-    private static let include = try! NSRegularExpression(pattern: #"^[^%]*?\\(?:input|include)\s*\{([^{}]+)\}"#)
     private var outline: [NavigationHit] {
         guard let main = workspace.main else { return [] }
-        var visited = Set<URL>()
-        func walk(_ file: URL) -> [NavigationHit] {
-            guard visited.insert(file).inserted, let source = workspace.index[file] else { return [] }
-            var entries = source.titles.map { ($0.line, [$0]) }
-            for (index, line) in source.lines.enumerated() where line.contains("\\input") || line.contains("\\include") {
-                let ns = line as NSString
-                guard let match = Self.include.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { continue }
-                var path = ns.substring(with: match.range(at: 1))
-                if (path as NSString).pathExtension.isEmpty { path += ".tex" }
-                let projectFile = main.deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL
-                let localFile = file.deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL
-                entries.append((index + 1, walk(workspace.index[projectFile] != nil ? projectFile : localFile)))
-            }
-            return entries.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
-        }
-        let result = walk(main)
-        if let selected = workspace.selected, !visited.contains(selected),
-           let other = workspace.index[selected], !other.titles.isEmpty { return other.titles }
-        return result
+        return ProjectOutline.rows(main: main, selected: workspace.selected, index: workspace.index)
     }
 
     private var matches: [NavigationHit] {
@@ -65,7 +46,7 @@ struct ProjectNavigation: View {
             }
             let items = searching ? matches : outline
             let active = searching ? nil : items.last { $0.url == workspace.selected && $0.line <= workspace.selectionLine }?.id
-            let base = searching ? 0 : (items.map(\.level).min() ?? 0)
+            let rows = searching ? [] : OutlineRow.visible(items, folded: workspace.foldedHeadings, current: active)
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -73,26 +54,59 @@ struct ProjectNavigation: View {
                             Text(searching ? (query.isEmpty ? "输入关键词" : "没有匹配结果") : "尚无章节标题")
                                 .font(.system(size: 10 * interfaceScale)).foregroundStyle(.secondary).padding(8)
                         }
-                        ForEach(items.prefix(200)) { hit in
-                            Button { workspace.go(hit.url, hit.line) } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(hit.title).lineLimit(searching ? 2 : 1).font(.system(size: 12 * interfaceScale))
-                                    if searching { Text("\(workspace.relativePath(hit.url)) · \(hit.line)").lineLimit(1)
-                                            .truncationMode(.middle).font(.system(size: 10 * interfaceScale)).foregroundStyle(.secondary) }
-                                }.padding(.leading, 5 + CGFloat(max(0, hit.level - base)) * 10)
-                                .padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(active == hit.id ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                                .contentShape(Rectangle())
-                            }.buttonStyle(.plain).help("\(hit.title)\n\(workspace.relativePath(hit.url)) · \(hit.line)")
+                        if searching {
+                            ForEach(items.prefix(200)) { hit in
+                                Button { workspace.go(hit.url, hit.line) } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(hit.title).lineLimit(2).font(.system(size: 12 * interfaceScale))
+                                        Text("\(workspace.relativePath(hit.url)) · \(hit.line)").lineLimit(1)
+                                            .truncationMode(.middle).font(.system(size: 10 * interfaceScale)).foregroundStyle(.secondary)
+                                    }.padding(5).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                            }
+                            if items.count > 200 { Text("已显示前 200 项").font(.caption).foregroundStyle(.secondary) }
+                        } else {
+                            ForEach(rows) { row in outlineRow(row) }
                         }
-                        if items.count > 200 { Text("已显示前 200 项").font(.system(size: 10 * interfaceScale)).foregroundStyle(.secondary) }
                     }.padding(.horizontal, 7)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onAppear { if entry == .outline, let active { reader.scrollTo(active, anchor: .center) } }
+                .onAppear {
+                    if entry == .outline, let row = rows.first(where: { $0.isCurrent }) { reader.scrollTo(row.id, anchor: .center) }
+                }
             }
         }.onAppear {
             searching = entry == .search
             searchFocus = searching
         }.accessibilityIdentifier("project-navigation")
+    }
+
+    private func outlineRow(_ row: OutlineRow) -> some View {
+        let folded = workspace.foldedHeadings.contains(row.id)
+        let size = row.depth == 0 ? 13.0 : row.depth == 1 ? 12.0 : 11.5
+        let weight: Font.Weight = row.depth == 0 ? .semibold : row.depth == 1 ? .medium : .regular
+        let action = folded ? "展开子标题" : "收起子标题"
+        return HStack(spacing: 1) {
+            if row.hasChildren {
+                Button {
+                    if folded { workspace.foldedHeadings.remove(row.id) }
+                    else { workspace.foldedHeadings.insert(row.id) }
+                } label: {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9 * interfaceScale, weight: .semibold))
+                        .frame(width: 20 * interfaceScale, height: 24 * interfaceScale).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary).help(action)
+                    .accessibilityLabel(action + "，" + row.hit.title)
+            } else { Color.clear.frame(width: 20 * interfaceScale, height: 1).accessibilityHidden(true) }
+            Button { workspace.go(row.hit.url, row.hit.line) } label: {
+                Text(row.hit.title).font(.system(size: size * interfaceScale, weight: weight))
+                    .foregroundStyle(row.depth > 1 ? Color.secondary : Color.primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .padding(.vertical, (row.depth == 0 ? 6 : 4) * interfaceScale)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("\(row.hit.title)\n\(workspace.relativePath(row.hit.url)) · \(row.hit.line)")
+        }
+        .padding(.leading, CGFloat(row.depth) * 12 * interfaceScale)
+        .background(row.isCurrent ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .padding(.top, (row.depth == 0 ? 5 : 1) * interfaceScale)
     }
 }

@@ -39,7 +39,10 @@ enum TeXCompiler {
         let process = Process()
         process.executableURL = engine
         process.currentDirectoryURL = main.deletingLastPathComponent()
-        process.arguments = ["--synctex", "--untrusted", "--color", "never", "--keep-logs", "--outdir", output.path,
+        guard let bundle = Bundle.main.url(forResource:"texlive",withExtension:"zip") else {
+            throw ProjectFileActions.error("安装包缺少离线 TeX 资源，请重新安装。")
+        }
+        process.arguments = ["--bundle", bundle.path, "--synctex", "--untrusted", "--color", "never", "--keep-logs", "--outdir", output.path,
                              "./" + main.lastPathComponent]
         process.standardOutput = logHandle
         process.standardError = logHandle
