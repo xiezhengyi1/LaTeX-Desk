@@ -5,6 +5,8 @@
 
 ## 轻量版与离线编译
 
+修复了 macOS 下载完整离线资源包时进度可能停在 0% 的问题。已下载的 v33 资源包可继续使用。
+
 - 两端都内置 Tectonic 0.17.0，按需下载并缓存字体和宏包。首次编译需要联网，初始化可能需要几分钟。
 - 需要完整离线资源时，macOS 打开「设置 → 编译」，Windows 点击右上角「设置」，选择「下载完整离线资源包」。支持查看进度、取消和移除。下载后自动校验 SHA-256，下一次编译直接使用。
 - texlive-v33.zip 是两端共用的可选资源包（约 1.5 GB）。正常安装只需下载对应平台的应用。通过系统名称指定的字体须在本机安装。
@@ -12,4 +14,4 @@
 
 ## Windows 预览范围
 
-支持打开项目、源码高亮和行号、章节导航、Ctrl+S 保存编译、PDF 预览与导出、SVG 绘图和 Markdown 编辑。Windows 版尚未提供文献库、PDF 批注、SyncTeX 双向定位、翻译、自动关联插图编译及 Markdown 文档导出。详见 [Windows 使用说明](https://github.com/xiezhengyi1/LaTeX-Desk/blob/v0.5.60/Windows/README.md)。
+支持打开项目、源码高亮和行号、章节导航、Ctrl+S 保存编译、PDF 预览与导出、SVG 绘图和 Markdown 编辑。Windows 版尚未提供文献库、PDF 批注、SyncTeX 双向定位、翻译、自动关联插图编译及 Markdown 文档导出。详见 [Windows 使用说明](https://github.com/xiezhengyi1/LaTeX-Desk/blob/v0.5.61/Windows/README.md)。

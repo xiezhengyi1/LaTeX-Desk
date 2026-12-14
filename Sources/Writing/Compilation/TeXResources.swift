@@ -6,7 +6,7 @@ enum TeXResources {
     static let name = "texlive-v33.zip"
     static let archive = folder.appendingPathComponent(name)
     static var release: URL {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.60"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.61"
         return URL(string: "https://github.com/xiezhengyi1/LaTeX-Desk/releases/download/v\(version)/")!
     }
 
@@ -63,38 +63,38 @@ enum TeXResources {
         config.timeoutIntervalForRequest = 60
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let (temp, response) = try await session.download(from: release.appendingPathComponent(name),
-                                                          delegate: TeXDownloadProgress(progress))
-        defer { try? manager.removeItem(at: temp) }
-        try checkResponse(response)
-        progress(nil)
-        try verify(temp, expected: expected)
-        try Task.checkCancellation()
-        // The destination is never exposed to the compiler until fully verified.
         let stage = folder.appendingPathComponent(UUID().uuidString + ".part")
         defer { try? manager.removeItem(at: stage) }
-        try manager.moveItem(at: temp, to: stage)
+        let (events, completion) = AsyncThrowingStream<Void, Error>.makeStream()
+        let request = session.downloadTask(with: release.appendingPathComponent(name)) { temp, response, error in
+            // URLSession owns the temporary file only until this closure returns.
+            // Hand the file to the verifier on the same volume as the final archive.
+            do {
+                if let error { throw error }
+                guard let temp, let response else { throw URLError(.badServerResponse) }
+                try checkResponse(response)
+                try FileManager.default.moveItem(at: temp, to: stage)
+                completion.finish()
+            } catch { completion.finish(throwing: error) }
+        }
+        let reporter = Task {
+            while !Task.isCancelled {
+                let total = request.countOfBytesExpectedToReceive
+                if total > 0 { progress(Double(request.countOfBytesReceived) / Double(total)) }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        defer { reporter.cancel() }
+        request.resume()
+        try await withTaskCancellationHandler {
+            for try await _ in events {}
+        } onCancel: { request.cancel() }
+        reporter.cancel()
+        _ = await reporter.result
+        try Task.checkCancellation()
+        progress(nil)
+        try verify(stage, expected: expected)
         try Task.checkCancellation()
         try manager.moveItem(at: stage, to: archive)
-    }
-}
-
-private final class TeXDownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let update: @Sendable (Double?) -> Void
-    private var lastPercent = -1
-    init(_ update: @escaping @Sendable (Double?) -> Void) { self.update = update }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {}
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten total: Int64,
-                    totalBytesExpectedToWrite expected: Int64) {
-        guard expected > 0 else { return }
-        let percent = Int(100 * Double(total) / Double(expected))
-        if percent != lastPercent {
-            lastPercent = percent
-            update(Double(percent) / 100)
-        }
     }
 }
