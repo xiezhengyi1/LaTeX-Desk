@@ -5,48 +5,22 @@ struct ProjectSidebar: View {
     @Environment(\.interfaceScale) private var interfaceScale
     @ObservedObject var workspace: Workspace
 
-    let entry: SidebarEntry
-    @AppStorage("sidebar.files.fraction") private var filesFraction = 0.50
-    @State private var dragOrigin: CGFloat?
+    @Binding var entry: SidebarEntry
+    @SceneStorage("sidebar.files.fraction") private var filesFraction = 0.50
+    @Binding var showsFilter: Bool
+    @Binding var fileFilter: ProjectFileFilter
     @State private var naming: ProjectNameRequest?
-    @State private var trashItem: ProjectItem?
-    @State private var showsFilter = false
-    @State private var filenameQuery = ""
     @FocusState private var filtering: Bool
 
     var body: some View {
-        GeometryReader { geo in
-            let space = max(0, geo.size.height - 8)
-            let minimum = min(105, space * 0.30)
-            let top = min(space - minimum, max(minimum, space * filesFraction))
-            VStack(spacing: 0) {
-                files.frame(height: top)
-                Rectangle().fill(Color.clear).frame(height: 8)
-                    .overlay { Rectangle().fill(.separator).frame(height: 1) }
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                        .onChanged { drag in
-                            if dragOrigin == nil { dragOrigin = top }
-                            guard space > 0 else { return }
-                            filesFraction = min(space - minimum, max(minimum, (dragOrigin ?? top) + drag.translation.height)) / space
-                        }
-                        .onEnded { _ in dragOrigin = nil })
-                    .onHover { if $0 { NSCursor.resizeUpDown.set() } else { NSCursor.arrow.set() } }
-                    .accessibilityLabel("调整项目文件与导航的高度")
-                    .accessibilityAdjustableAction { direction in
-                        filesFraction = min(0.85, max(0.15, filesFraction + (direction == .increment ? 0.05 : -0.05)))
-                    }
-                ProjectNavigation(workspace: workspace, entry: entry).frame(height: space - top)
-            }
-        }.background(Color(nsColor: .controlBackgroundColor))
+        SidebarSectionSplit(fraction: $filesFraction, minimumUpper: 105, minimumLower: 105,
+                            label: "调整项目文件与导航的高度") {
+            files
+        } lower: {
+            ProjectNavigation(workspace: workspace, entry: $entry)
+        }
         .sheet(item: $naming) { request in ProjectNameSheet(request: request, workspace: workspace) }
-        .alert("移到废纸篓？", isPresented: Binding(get: { trashItem != nil }, set: { if !$0 { trashItem = nil } }),
-               presenting: trashItem) { item in
-            Button("取消", role: .cancel) {}
-            Button("移到废纸篓", role: .destructive) {
-                do { try workspace.trash(item) } catch { workspace.alert = error.localizedDescription }
-            }
-        } message: { item in Text("“" + item.name + "”将移到 macOS 废纸篓。该项目中的未保存修改会先保存。") }
+
     }
 
     private var files: some View {
@@ -54,14 +28,15 @@ struct ProjectSidebar: View {
             PanelHeader("项目文件") {
                 Button {
                     showsFilter.toggle()
-                    filenameQuery = ""
-                    filtering = showsFilter
                 } label: { Image(systemName: "line.3.horizontal.decrease") }
-                    .help("按文件名筛选").accessibilityLabel("按文件名筛选")
-                Button {
-                    if let dir = workspace.figureDirectory { naming = .create(.svg, dir) }
+                    .help("按文件名或类型筛选（⇧⌘F）").accessibilityLabel("筛选项目文件")
+                Menu {
+                    if let root = workspace.folder {
+                        CreateProjectItems(directory: root, name: { naming = $0 })
+                    }
                 } label: { Image(systemName: "plus").font(.system(size: 11 * interfaceScale)) }
-                .buttonStyle(.borderless).help("新建 SVG 图").accessibilityLabel("新建 SVG 图")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .disabled(workspace.folder == nil).help("新建项目文件或文件夹").accessibilityLabel("新建项目文件或文件夹")
                 Button { workspace.refreshFiles() } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11 * interfaceScale))
                 }
@@ -75,39 +50,56 @@ struct ProjectSidebar: View {
                     ProjectCreateMenu(directory: root, workspace: workspace, name: { naming = $0 })
                 }
             }
+            Divider()
 
             if showsFilter {
-                TextField("筛选文件名", text: $filenameQuery)
-                    .focused($filtering).padding(.horizontal, 8).padding(.bottom, 5)
-            }
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    let items = ProjectTree.matching(filenameQuery, in: workspace.projectItems)
-                    if items.isEmpty && !filenameQuery.isEmpty {
-                        Text("没有匹配的文件").foregroundStyle(.secondary).padding(6)
+                HStack(spacing: 5) {
+                    TextField("文件名", text: $fileFilter.name)
+                        .focused($filtering)
+                    Menu {
+                        Picker("文件类型", selection: $fileFilter.type) {
+                            Text("所有类型").tag("")
+                            ForEach(ProjectTree.fileTypes(in: workspace.projectItems), id: \.self) { fileType in
+                                Text(fileType == ProjectFileFilter.noExtension ? "无扩展名" : "." + fileType).tag(fileType)
+                            }
+                        }.pickerStyle(.inline)
+                    } label: {
+                        if fileFilter.type.isEmpty || fileFilter.type == ProjectFileFilter.noExtension {
+                            Image(systemName: fileFilter.type.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        } else {
+                            Text("." + fileFilter.type).lineLimit(1)
+                        }
                     }
-                    ForEach(items) { item in
-                        ProjectRow(item: item, depth: 0, filtering: !filenameQuery.isEmpty, workspace: workspace, name: { naming = $0 }, trash: { trashItem = $0 })
-                    }
+                    .menuStyle(.borderlessButton).fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("筛选文件类型")
+                    .help("筛选文件类型")
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 8).padding(.bottom, 5)
+                .task { filtering = true }
             }
+            ProjectFileList(
+                workspace: workspace,
+                filter: showsFilter ? fileFilter : ProjectFileFilter(),
+                create: { naming = .create($0, $1) },
+                showFilter: {
+                    if showsFilter { filtering = true }
+                    else { showsFilter = true }
+                }
+            )
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
         .accessibilityIdentifier("project-sidebar")
     }
 
 }
 
 private enum ProjectNameRequest: Identifiable {
-    case create(NewProjectItem, URL), rename(ProjectItem)
+    case create(NewProjectItem, URL)
     var id: String { title + directory.path }
     var directory: URL {
-        switch self { case let .create(_, url): return url; case .rename(let item): return item.url.deletingLastPathComponent() }
+        switch self { case let .create(_, url): return url }
     }
     var title: String {
-        switch self { case let .create(kind, _): return kind.rawValue; case .rename: return "重命名" }
+        switch self { case let .create(kind, _): return kind.rawValue }
     }
 }
 
@@ -127,7 +119,6 @@ private struct ProjectNameSheet: View {
             HStack { Spacer(); Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("确定", action: submit).keyboardShortcut(.defaultAction).disabled(value.isEmpty) }
         }.padding(20).frame(width: 330).onAppear {
-            if case .rename(let item) = request { value = item.name }
             focused = true
         }
     }
@@ -135,10 +126,19 @@ private struct ProjectNameSheet: View {
         do {
             switch request {
             case let .create(kind, directory): try workspace.createItem(kind, named: value, in: directory)
-            case .rename(let item): try workspace.rename(item, to: value)
             }
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct CreateProjectItems: View {
+    let directory: URL
+    let name: (ProjectNameRequest) -> Void
+    var body: some View {
+        ForEach([NewProjectItem.directory, .tex, .markdown, .svg], id: \.self) { kind in
+            Button { name(.create(kind, directory)) } label: { Label(kind.rawValue + "…", systemImage: kind.icon) }
+        }
     }
 }
 
@@ -147,7 +147,9 @@ private struct ProjectCreateMenu: View {
     let workspace: Workspace
     let name: (ProjectNameRequest) -> Void
     var body: some View {
-        ForEach(NewProjectItem.allCases, id: \.self) { kind in Button(kind.rawValue + "…") { name(.create(kind, directory)) } }
+        CreateProjectItems(directory: directory, name: name)
+        Button(NewProjectItem.file.rawValue + "…") { name(.create(.file, directory)) }
+        Divider()
         Button("粘贴项目") {
             do { try workspace.copyItems(ProjectFileActions.clipboardFiles, into: directory) }
             catch { workspace.alert = error.localizedDescription }
@@ -155,114 +157,32 @@ private struct ProjectCreateMenu: View {
     }
 }
 
-private struct ProjectRow: View {
-    @Environment(\.interfaceScale) private var interfaceScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let item: ProjectItem
-    let depth: Int
-    let filtering: Bool
-    @ObservedObject var workspace: Workspace
-    let name: (ProjectNameRequest) -> Void
-    let trash: (ProjectItem) -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        let expanded = item.isDirectory && (filtering || workspace.expandedFolders.contains(item.id))
-        let selected = !item.isDirectory && workspace.selected == item.url
-        Button {
-            if item.isDirectory { workspace.toggleFolder(item) }
-            else { workspace.select(item.url) }
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 8 * interfaceScale, weight: .semibold))
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 10 * interfaceScale)
-                    .opacity(item.isDirectory ? 1 : 0)
-                    .accessibilityHidden(true)
-                Image(systemName: item.isDirectory ? "folder" : ProjectItem.fileSymbol(item.url))
-                    .font(.system(size: 12 * interfaceScale))
-                    .foregroundStyle(item.url == workspace.main ? Color.primary : Color.secondary)
-                    .frame(width: 14 * interfaceScale)
-                    .accessibilityHidden(true)
-                Text(item.name)
-                    .font(.system(size: 12 * interfaceScale, weight: selected || workspace.main == item.url ? .medium : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 2)
-                if workspace.sources[item.url]?.isDirty == true {
-                    Circle().fill(Color.primary).frame(width: 5, height: 5)
-                        .accessibilityLabel("未保存")
-                }
-            }
-            .padding(.leading, CGFloat(depth) * 13 + 5)
-            .padding(.trailing, 6)
-            .frame(height: 26 * interfaceScale)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                selected ? Color.primary.opacity(0.13) :
-                    hovered ? Color.primary.opacity(0.05) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel(item.name)
-        .accessibilityValue(item.isDirectory ? (expanded ? "已展开" : "已折叠") : "")
-        .help(workspace.relativePath(item.url))
-        .contextMenu {
-            Button(item.isDirectory ? (expanded ? "折叠" : "展开") : "打开") {
-                if item.isDirectory { workspace.toggleFolder(item) } else { workspace.select(item.url); workspace.layout.show(.source) }
-            }
-            if item.url.pathExtension.lowercased() == "tex", !item.isDirectory, item.url != workspace.main {
-                Button("设为主文件") { workspace.makeMain(item.url) }.disabled(workspace.building)
-            }
-            if item.isDirectory {
-                Divider()
-                ProjectCreateMenu(directory: item.url, workspace: workspace, name: name)
-            }
-            Divider()
-            Button("重命名…") { name(.rename(item)) }.disabled(workspace.building)
-            Button("移动到…") {
-                let panel = NSOpenPanel()
-                panel.title = "选择项目内的目标文件夹"
-                panel.directoryURL = workspace.folder
-                panel.canChooseFiles = false
-                panel.canChooseDirectories = true
-                guard panel.runModal() == .OK, let directory = panel.url else { return }
-                do { try workspace.move(item, into: directory) } catch { workspace.alert = error.localizedDescription }
-            }.disabled(workspace.building)
-            Button("制作副本") {
-                do { try workspace.copyItems([item.url], into: item.url.deletingLastPathComponent(), duplicate: true) }
-                catch { workspace.alert = error.localizedDescription }
-            }
-            Button("复制") { ProjectFileActions.copyToClipboard(item.url) }
-            Menu("复制路径") {
-                Button("相对路径") { ProjectFileActions.copyPath(workspace.relativePath(item.url)) }
-                Button("完整路径") { ProjectFileActions.copyPath(item.url.path) }
-            }
-            Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
-            Divider()
-            Button("移到废纸篓…", role: .destructive) { trash(item) }.disabled(workspace.building)
-        }
-        if expanded, let children = item.children {
-            ForEach(children) { child in
-                ProjectRow(item: child, depth: depth + 1, filtering: filtering, workspace: workspace, name: name, trash: trash)
-            }
-        }
-    }
-
-}
-
 extension ProjectItem {
-    @MainActor static func fileSymbol(_ url: URL) -> String {
-        guard let type = UTType(filenameExtension: url.pathExtension) else { return "doc" }
-        if type.conforms(to: .image) || url.pathExtension.lowercased() == "eps" { return "photo" }
+    static func fileSymbol(_ url: URL) -> String {
+        let ext = url.pathExtension.lowercased()
+        switch ext {
+        case "tex", "ltx": return "sum"
+        case "bib", "bbl", "bst", "ris": return "books.vertical"
+        case "md", "markdown": return "number"
+        case "ppt", "pptx", "key", "odp": return "rectangle.on.rectangle"
+        case "doc", "docx", "pages", "odt", "rtf": return "doc.text"
+        case "xls", "xlsx", "numbers", "ods", "csv", "tsv": return "tablecells"
+        case "svg": return "point.3.connected.trianglepath.dotted"
+        case "eps": return "photo"
+        case "sty", "cls": return "gearshape"
+        case "json", "yaml", "yml", "toml": return "curlybraces"
+        default: break
+        }
+        guard let type = UTType(filenameExtension: ext) else { return "doc" }
         if type.conforms(to: .pdf) { return "doc.richtext" }
-        if Workspace.isEditable(url) || type.conforms(to: .text) { return "doc.text" }
+        if type.conforms(to: .image) { return "photo" }
+        if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
+        if type.conforms(to: .spreadsheet) { return "tablecells" }
+        if type.conforms(to: .archive) { return "archivebox" }
+        if type.conforms(to: .audio) { return "waveform" }
+        if type.conforms(to: .movie) { return "film" }
+        if type.conforms(to: .sourceCode) { return "chevron.left.forwardslash.chevron.right" }
+        if type.conforms(to: .text) { return "text.alignleft" }
         return "doc"
     }
 }

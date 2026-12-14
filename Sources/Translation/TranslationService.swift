@@ -2,10 +2,10 @@ import Foundation
 import Security
 
 enum TranslationAPI: String, Codable, CaseIterable {
-    case hy = "Hy Translator", chat = "OpenAI 兼容", claude = "Anthropic Messages", ollama = "Ollama"
+    case local = "本机模型", chat = "OpenAI 兼容", claude = "Anthropic Messages", ollama = "Ollama"
     var endpoint: String {
         switch self {
-        case .hy: return "http://127.0.0.1:17865/api/translate"
+        case .local: return ""
         case .chat: return "https://api.openai.com/v1/chat/completions"
         case .claude: return "https://api.anthropic.com/v1/messages"
         case .ollama: return "http://localhost:11434/api/chat"
@@ -14,11 +14,24 @@ enum TranslationAPI: String, Codable, CaseIterable {
 }
 
 struct TranslationService: Codable, Equatable {
-    var api = TranslationAPI.hy
-    var endpoint = TranslationAPI.hy.endpoint
+    private static let preferenceKey = "translation.service"
+    var api = TranslationAPI.local
+    var endpoint = ""
     var model = ""
+    var local: LocalTranslationModel?
+
+    var localModel: LocalTranslationModel { local ?? LocalTranslationModel() }
     static var saved: Self {
-        UserDefaults.standard.data(forKey: "translation.service").flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
+        load(preferenceKey) ?? Self()
+    }
+    static func profile(for api: TranslationAPI) -> Self {
+        let active = saved
+        if active.api == api { return active }
+        return load(profileKey(api)) ?? Self(api: api, endpoint: api.endpoint)
+    }
+    private static func profileKey(_ api: TranslationAPI) -> String { preferenceKey + "." + api.rawValue }
+    private static func load(_ key: String) -> Self? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
     }
     var url: URL {
         get throws {
@@ -26,7 +39,7 @@ struct TranslationService: Codable, Equatable {
                   u.host?.isEmpty == false, u.user == nil, u.password == nil, u.fragment == nil, u.query == nil else {
                 throw ProjectFileActions.error("请输入完整的 HTTP 或 HTTPS 接口地址。")
             }
-            guard api == .hy || !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ProjectFileActions.error("请填写服务端使用的模型名称。")
             }
             return u
@@ -35,6 +48,9 @@ struct TranslationService: Codable, Equatable {
     private var keyQuery: [String:Any] {
         [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"LaTeX Desk Translation",
          kSecAttrAccount as String:api.rawValue + "|" + endpoint]
+    }
+    func hasStoredKey() -> Bool {
+        SecItemCopyMatching(keyQuery as CFDictionary, nil) == errSecSuccess
     }
     func key() throws -> String {
         var q = keyQuery
@@ -48,9 +64,12 @@ struct TranslationService: Codable, Equatable {
     private func check(_ code: OSStatus) throws {
         if code != errSecSuccess { throw NSError(domain:NSOSStatusErrorDomain, code:Int(code)) }
     }
-    func save(key: String?) throws {
-        _ = try url
-        if let key {
+    @MainActor func save(key: String?) throws {
+        if api == .local { _ = try localModel.validate() }
+        else { _ = try url }
+        let previous = Self.saved
+        let data = try JSONEncoder().encode(self)
+        if api != .local, let key {
             let data = Data(key.utf8), query = keyQuery as CFDictionary
             if key.isEmpty {
                 let code = SecItemDelete(query)
@@ -63,24 +82,60 @@ struct TranslationService: Codable, Equatable {
                 } else { try check(code) }
             }
         }
-        UserDefaults.standard.set(try JSONEncoder().encode(self), forKey:"translation.service")
+        let defaults = UserDefaults.standard
+        if previous.api != api {
+            defaults.set(try JSONEncoder().encode(previous), forKey: Self.profileKey(previous.api))
+        }
+        defaults.set(data, forKey: Self.preferenceKey)
+        if previous.api == .local, api != .local || previous.localModel != localModel { LocalTranslation.shared.unload() }
     }
-    func translate(_ text: String, key: String) async throws -> String {
+    func translate(_ text: String, key: String? = nil, timeout: TimeInterval? = nil,
+                   progress: @MainActor (String, Int, Int) -> Void = { _, _, _ in }) async throws -> String {
+        try Task.checkCancellation()
+        let key = api == .local ? "" : try key ?? self.key()
+        let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = TranslationTarget(source: source)
+        let parts = TranslationPassage.split(source, byteLimit: api == .local ? 2000 : 4000)
+        let deadline = timeout ?? 60
+        var output = ""
+        await progress(output, 0, parts.count)
+        for (index, part) in parts.enumerated() {
+            try Task.checkCancellation()
+            do {
+                let translated: String
+                if api == .local {
+                    translated = try await LocalTranslation.shared.translate(part.text, to: target, with: localModel, timeout: deadline)
+                } else {
+                    translated = try await translateRemote(part.text, to: target, key: key, timeout: deadline)
+                }
+                try Task.checkCancellation()
+                if index > 0 {
+                    let separator = parts[index - 1].separator
+                    output += separator.isEmpty && target == .english ? " " : separator
+                }
+                output += translated
+                await progress(output, index + 1, parts.count)
+            } catch {
+                try Task.checkCancellation()
+                let prefix = parts.count > 1 ? "第 \(index + 1) / \(parts.count) 段。" : ""
+                let notice = (error as? URLError)?.code == .timedOut
+                    ? "翻译服务响应超时。" : error.localizedDescription
+                throw ProjectFileActions.error(prefix + notice)
+            }
+        }
+        return output
+    }
+
+    private func translateRemote(_ text: String, to target: TranslationTarget, key: String,
+                                 timeout: TimeInterval) async throws -> String {
         var request = URLRequest(url:try url)
-        request.timeoutInterval = 300
+        request.timeoutInterval = timeout
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField:"Content-Type")
-        let instruction = "Translate the user's passage into Simplified Chinese. If it is already Chinese, translate it into English. Preserve equations, citations and technical terms. Return only the translation."
+        let instruction = "Translate the user's passage into \(target.rawValue). Preserve formatting, equations, citations and technical terms. Return only the translation."
         var body: [String:Any]
         switch api {
-        case .hy:
-            var token = key
-            if token.isEmpty && endpoint == TranslationAPI.hy.endpoint {
-                let file = URL.applicationSupportDirectory.appending(path:"HyTranslator/data/api-token")
-                token = (try? String(contentsOf:file, encoding:.utf8))?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
-            }
-            if !token.isEmpty { request.setValue(token, forHTTPHeaderField:"X-Hy-Token") }
-            body = ["text":text,"direction":"auto","style":"technical"]
+        case .local: preconditionFailure("Local translations use the managed worker.")
         case .chat, .ollama:
             body = ["model":model,"messages":[["role":"system","content":instruction],["role":"user","content":text]],"stream":false]
             if !key.isEmpty { request.setValue("Bearer "+key, forHTTPHeaderField:"Authorization") }
@@ -90,7 +145,9 @@ struct TranslationService: Codable, Equatable {
             body = ["model":model,"max_tokens":8192,"system":instruction,"messages":[["role":"user","content":text]]]
         }
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
-        let session = URLSession(configuration:.ephemeral, delegate:TranslationRedirectPolicy(), delegateQueue:nil)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: configuration, delegate:TranslationRedirectPolicy(), delegateQueue:nil)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for:request)
         guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
@@ -99,17 +156,32 @@ struct TranslationService: Codable, Equatable {
         let reply = try JSONSerialization.jsonObject(with:data) as? [String:Any]
         var value: String?
         switch api {
-        case .hy: value = reply?["translation"] as? String
-        case .chat: value = (((reply?["choices"] as? [[String:Any]])?.first?["message"]) as? [String:Any])?["content"] as? String
-        case .ollama: value = (reply?["message"] as? [String:Any])?["content"] as? String
-        case .claude: value = (reply?["content"] as? [[String:Any]])?.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator:"\n")
+        case .local: break
+        case .chat:
+            let choice = (reply?["choices"] as? [[String:Any]])?.first
+            try checkOutputLimit(choice?["finish_reason"], limit: "length")
+            value = (choice?["message"] as? [String:Any])?["content"] as? String
+        case .ollama:
+            try checkOutputLimit(reply?["done_reason"], limit: "length")
+            value = (reply?["message"] as? [String:Any])?["content"] as? String
+        case .claude:
+            try checkOutputLimit(reply?["stop_reason"], limit: "max_tokens")
+            value = (reply?["content"] as? [[String:Any]])?.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator:"\n")
         }
-        guard let value, !value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw ProjectFileActions.error("响应中没有译文，请核对接口协议。") }
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+            throw ProjectFileActions.error("响应中没有译文，请核对接口协议。")
+        }
         return value
+    }
+
+    private func checkOutputLimit(_ reason: Any?, limit: String) throws {
+        if reason as? String == limit {
+            throw ProjectFileActions.error("译文达到模型的输出限制，请缩短选区后重试。")
+        }
     }
 }
 
-private final class TranslationRedirectPolicy: NSObject, URLSessionTaskDelegate {
+final class TranslationRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response:HTTPURLResponse,
                     newRequest request:URLRequest, completionHandler:@escaping (URLRequest?)->Void) { completionHandler(nil) }
 }

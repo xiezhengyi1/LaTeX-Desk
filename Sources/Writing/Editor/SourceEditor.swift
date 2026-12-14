@@ -8,12 +8,18 @@ struct SourceEditor: NSViewRepresentable {
     let showsLineNumbers: Bool
     let focusLine: LineJump?
     let foldedBlocks: Set<SourceFold.ID>
+    let errorLines: Set<Int>
     let completions: (Bool) -> [String]
     let onTranslate: (String) -> Void
     let onForward: (Int) -> Void
     let onEdit: (String) -> Void
     let onLine: (Int) -> Void
     let onFold: (Set<SourceFold.ID>) -> Void
+    let onFocus: () -> Void
+    let visible: Bool
+    let dropTarget: WritingDropTarget
+    var usesTeX = true
+    var onMarkdownMode: ((MarkdownMode) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -26,19 +32,27 @@ struct SourceEditor: NSViewRepresentable {
         container.widthTracksTextView = true
 
         let scroll = NSScrollView()
+        scroll.isHidden = !visible
         scroll.clipsToBounds = true
         let editor = EditorTextView(frame: .zero, textContainer: container)
+        editor.usesTeX = usesTeX
+        editor.changeMarkdownMode = { [weak coordinator = context.coordinator] mode in
+            guard let parent = coordinator?.parent, parent.visible, let change = parent.onMarkdownMode else { return false }
+            change(mode)
+            return true
+        }
+        editor.dropTarget = dropTarget
         formatTarget.view = editor
         scroll.documentView = editor
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = true
-        scroll.backgroundColor = .textBackgroundColor
+        scroll.backgroundColor = DeskChrome.canvasColor
 
         editor.autoresizingMask = [.width]
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.backgroundColor = .textBackgroundColor
+        editor.backgroundColor = DeskChrome.canvasColor
         editor.textColor = .textColor
         editor.insertionPointColor = .textColor
         editor.selectedTextAttributes = [
@@ -54,6 +68,7 @@ struct SourceEditor: NSViewRepresentable {
         editor.isContinuousSpellCheckingEnabled = false
         editor.smartInsertDeleteEnabled = false
         editor.usesFindBar = true
+        editor.updateDragTypeRegistration()
         editor.string = source
 
         let coordinator = context.coordinator
@@ -63,11 +78,14 @@ struct SourceEditor: NSViewRepresentable {
             guard let coordinator, let editor else { return false }
             return coordinator.toggleCurrentFold(in: editor)
         }
+        editor.onFocus = { [weak coordinator] in coordinator?.parent.onFocus() }
         editor.keyCandidates = { [weak coordinator] cite in coordinator?.parent.completions(cite) ?? [] }
         editor.translate = { [weak coordinator] in coordinator?.parent.onTranslate($0) }
-        editor.forward = { [weak coordinator] offset in
-            guard let coordinator else { return }
-            coordinator.parent.onForward(coordinator.structure.sourceLine(at: offset))
+        if usesTeX {
+            editor.forward = { [weak coordinator] offset in
+                guard let coordinator else { return }
+                coordinator.parent.onForward(coordinator.structure.sourceLine(at: offset))
+            }
         }
         let gutter = SourceGutter(scrollView: scroll, editor: editor, coordinator: coordinator)
         scroll.verticalRulerView = gutter
@@ -84,7 +102,19 @@ struct SourceEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         let old = coordinator.parent
         coordinator.parent = self
+        if scroll.isHidden == visible { scroll.isHidden = !visible }
+        if !visible { editor.clearPDFTranslation() }
+        editor.dropTarget = visible ? dropTarget : nil
+        if editor.isEditable != visible { editor.isEditable = visible }
+        if !visible, editor.window?.firstResponder === editor {
+            DispatchQueue.main.async { [weak editor, weak coordinator] in
+                guard let editor, let coordinator, !coordinator.parent.visible,
+                      let window = editor.window, window.firstResponder === editor else { return }
+                window.makeFirstResponder(nil)
+            }
+        }
         if editor.string != source {
+            editor.clearPDFTranslation()
             coordinator.updating = true
             coordinator.refreshStructure(source)
             editor.string = source
@@ -92,14 +122,14 @@ struct SourceEditor: NSViewRepresentable {
             coordinator.refreshLayout(in: editor)
             coordinator.highlight(editor)
             coordinator.updating = false
-        } else if old.fontSize != fontSize || old.showsLineNumbers != showsLineNumbers {
+        } else if old.fontSize != fontSize || old.showsLineNumbers != showsLineNumbers || old.errorLines != errorLines {
             if old.fontSize != fontSize { coordinator.applyFont(to: editor) }
             coordinator.gutter?.refresh()
         }
         if let focusLine, coordinator.lastJump != focusLine.id {
             coordinator.lastJump = focusLine.id
             DispatchQueue.main.async { [weak editor, weak coordinator] in
-                guard let editor, let coordinator else { return }
+                guard let editor, let coordinator, coordinator.parent.focusLine?.id == focusLine.id else { return }
                 coordinator.jump(to: focusLine, in: editor)
             }
         }
@@ -118,7 +148,7 @@ struct SourceEditor: NSViewRepresentable {
 
         init(_ parent: SourceEditor) {
             self.parent = parent
-            structure = SourceStructure(parent.source)
+            structure = SourceStructure(parent.source, usesTeX: parent.usesTeX)
             collapsed = parent.foldedBlocks
             hiddenRanges = structure.collapsedRanges(collapsed)
         }
@@ -133,6 +163,7 @@ struct SourceEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard !updating, let editor = notification.object as? NSTextView else { return }
+            (editor as? EditorTextView)?.clearPDFTranslation()
             let hadFolds = !hiddenRanges.isEmpty
             refreshStructure(editor.string)
             if hadFolds || !hiddenRanges.isEmpty { refreshLayout(in: editor) }
@@ -150,6 +181,7 @@ struct SourceEditor: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !updating, let editor = notification.object as? NSTextView else { return }
+            (editor as? EditorTextView)?.validatePDFTranslation()
             reportLine(editor)
             gutter?.needsDisplay = true
         }
@@ -214,7 +246,7 @@ struct SourceEditor: NSViewRepresentable {
         }
 
         func refreshStructure(_ source: String) {
-            structure = SourceStructure(source)
+            structure = SourceStructure(source, usesTeX: parent.usesTeX)
             // A removed or renamed fold no longer owns a folded range.
             let valid = Set(structure.folds.map(\.id))
             if !collapsed.isSubset(of: valid) {
@@ -283,14 +315,15 @@ struct SourceEditor: NSViewRepresentable {
                 ? endOfLine(before: structure.lineStarts[index + 1], in: editor.string as NSString)
                 : structure.length
             let range = selection ?? NSRange(location: start, length: target.caretOnly ? 0 : max(0, end - start))
-            editor.window?.makeFirstResponder(editor)
+            if let window = editor.window, window.isKeyWindow { window.makeFirstResponder(editor) }
             editor.setSelectedRange(range)
+            (editor as? EditorTextView)?.associatePDFSentence(target.renderedSentence, with: range)
             editor.scrollRangeToVisible(range)
             reportLine(editor)
         }
 
         func highlight(_ editor: NSTextView) {
-            guard let storage = editor.textStorage, let layout = editor.layoutManager else { return }
+            guard parent.usesTeX, let storage = editor.textStorage, let layout = editor.layoutManager else { return }
             TeXSyntax.highlight(storage.string, using: layout)
         }
 
@@ -341,13 +374,61 @@ struct SourceEditor: NSViewRepresentable {
     }
 }
 
-private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFormattingResponder {
-    @objc func applyTeXFormat(_ sender: NSString) { TeXFormat(rawValue: sender as String)?.apply(to: self) }
+protocol MarkdownModeResponder: AnyObject { func selectMarkdownMode(_ mode: MarkdownMode) -> Bool }
+
+private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFormattingResponder, MarkdownModeResponder {
+    var changeMarkdownMode: ((MarkdownMode) -> Bool)?
+    func selectMarkdownMode(_ mode: MarkdownMode) -> Bool { changeMarkdownMode?(mode) == true }
+    var usesTeX = true
+    @objc func applyTeXFormat(_ sender: NSString) {
+        if usesTeX { TeXFormat(rawValue: sender as String)?.apply(to: self) }
+    }
+    override func responds(to selector: Selector!) -> Bool {
+        if !usesTeX && selector == #selector(applyTeXFormat(_:)) { return false }
+        return super.responds(to: selector)
+    }
 
     var onToggleFold: (() -> Bool)?
     var keyCandidates: ((Bool) -> [String])?
     var translate: ((String) -> Void)?
     var forward: ((Int) -> Void)?
+
+    var dropTarget: WritingDropTarget?
+
+    override func updateDragTypeRegistration() {
+        super.updateDragTypeRegistration()
+        let types = registeredDraggedTypes
+        if !types.contains(WritingTabDrag.pasteboardType) {
+            registerForDraggedTypes(types + [WritingTabDrag.pasteboardType])
+        }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let dropTarget, dropTarget.recognizes(sender) else { return super.draggingEntered(sender) }
+        dropTarget.feedback.update(true, native: true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if dropTarget?.recognizes(sender) == true { return .copy }
+        return super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        dropTarget?.feedback.update(false, native: true)
+        if let sender, dropTarget?.recognizes(sender) == true { return }
+        super.draggingExited(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if dropTarget?.recognizes(sender) == true { return true }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let dropTarget, dropTarget.recognizes(sender) { return dropTarget.receive(sender) }
+        return super.performDragOperation(sender)
+    }
 
     private static let keyContext = try! NSRegularExpression(
         pattern: #"\\(cite[a-zA-Z]*|[Cc]ref|ref|eqref|pageref|autoref|nameref)\*?(?:\[[^\]\n]*\]){0,2}\{(?:[^{}\n]*,\s*)?([^{}\s,]*)$"#
@@ -355,7 +436,7 @@ private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFor
     private var keyMatch: (range: NSRange, citation: Bool)? {
         let ns = string as NSString
         let position = selectedRange().location
-        guard position <= ns.length else { return nil }
+        guard usesTeX, position <= ns.length else { return nil }
         let start = ns.lineRange(for: NSRange(location: position, length: 0)).location
         let prefix = ns.substring(with: NSRange(location: start, length: position - start)) as NSString
         guard let match = Self.keyContext.firstMatch(in: prefix as String, range: NSRange(location: 0, length: prefix.length)) else { return nil }
@@ -371,22 +452,57 @@ private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFor
         return keyCandidates?(match.citation).filter { $0.hasPrefix(prefix) }
     }
 
+    var onFocus: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window?.firstResponder === self else { return }
+            self.onFocus?()
+        }
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command) {
-            forward?(characterIndexForInsertion(at: convert(event.locationInWindow, from: nil)))
+        clearPDFTranslation()
+        if event.modifierFlags.contains(.command), let forward {
+            forward(characterIndexForInsertion(at: convert(event.locationInWindow, from: nil)))
             return
         }
         super.mouseDown(with: event)
     }
 
+    override func resetCursorRects() {
+        guard isEditable, !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty else { return }
+        addCursorRect(visibleRect, cursor: .iBeam)
+    }
+
+    private var pdfTranslation: (range: NSRange, text: String)?
+
+    func associatePDFSentence(_ text: String?, with range: NSRange) {
+        pdfTranslation = text.flatMap { $0.isEmpty ? nil : (range, $0) }
+    }
+
+    func clearPDFTranslation() { pdfTranslation = nil }
+
+    func validatePDFTranslation() {
+        if let pdfTranslation, selectedRange() != pdfTranslation.range { clearPDFTranslation() }
+    }
+
+    private var translationText: String? {
+        let range = selectedRange()
+        if let pdfTranslation, pdfTranslation.range == range { return pdfTranslation.text }
+        return range.length == 0 ? nil : (string as NSString).substring(with: range)
+    }
+
     @objc func translateDeskSelection(_ sender: Any?) {
-        guard selectedRange().length > 0 else { NSSound.beep(); return }
-        translate?((string as NSString).substring(with: selectedRange()))
+        guard let translationText else { NSSound.beep(); return }
+        translate?(translationText)
     }
     @objc private func suggestKey() { complete(nil) }
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
-        if selectedRange().length > 0 {
+        if translationText != nil {
             menu.insertItem(withTitle: "翻译选中文字", action: #selector(translateDeskSelection(_:)), keyEquivalent: "", at: 0).target = self
         }
         if keyMatch != nil {

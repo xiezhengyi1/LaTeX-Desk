@@ -1,9 +1,16 @@
-## LaTeX Desk 0.5.1
+## 选择下载包
 
-- 首页提供「写稿」和「阅读」两个入口，共用 LaTeX 字标离场动画和返回首页按钮。两种模式共用侧栏收展、分隔线、字体和主题。阅读模式提供文献分类、收藏、进度、目录和页书签，可划词翻译、添加高亮和批注，导出带标记的 PDF。
-- 文献库按类型分组，可搜索、收藏或按阅读进度筛选。右键可以重命名、定位或移除馆藏副本。导入的 PDF 保留可读文件名，升级时会迁移旧文献。写稿项目树新增文件名筛选。
-- 翻译面板的齿轮可配置 Hy Translator、OpenAI 兼容接口、Ollama 或 Anthropic Messages。支持填写完整地址和模型名称，密钥按服务地址保存到 macOS 钥匙串。
-- 安装包内置 Tectonic v33 的完整 TeX 资源和字体。自定义商业字体仍需作者提供。
-- 本版也包含 SVG 绘图编辑器、章节导航和插图 PDF 关联功能。
+- **Windows x64 预览版**　下载 Windows-x64.zip，完整解压后运行 LaTeX Desk.exe。无需安装，尚未进行代码签名。
+- **macOS 14 及以上，Apple Silicon**　下载 macOS-arm64.dmg，打开后拖入「应用程序」。应用使用本地签名，未经过 Apple 公证。
 
-适用于 Apple silicon，macOS 14 或更高版本。下载 DMG 后将应用拖入「应用程序」。应用采用本地签名。
+两个包均附带 Tectonic 0.17.0 和离线 TeX 宏包与字体，因此下载体积较大。可用 SHA256SUMS.txt 核对文件。
+
+## 本次更新
+
+- SVG 编辑器加入图形库、智能容器、泳道和折线避障。箭头两端可分别设置大小，修复粗线在箭尖处露出方角的问题。
+- Markdown 支持富文本编辑、公式、表格和大纲。
+- macOS 版更新分栏与标签、PDF 阅读批注、文献管理、翻译设置和编译错误定位。
+
+## Windows 预览范围
+
+支持打开项目、源码高亮和行号、章节导航、Ctrl+S 保存编译、PDF 预览与导出、SVG 绘图和 Markdown 编辑。Windows 版尚未提供文献库、PDF 批注、SyncTeX 双向定位、翻译、自动关联插图编译及 Markdown 文档导出。详见 [Windows 使用说明](https://github.com/xiezhengyi1/LaTeX-Desk/blob/v0.5.59/Windows/README.md)。

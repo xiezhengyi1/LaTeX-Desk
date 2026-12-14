@@ -20,7 +20,7 @@ enum RecentProjects {
         for url in urls {
             guard url.isFileURL,
                   let directory = try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory,
-                  directory || url.pathExtension.lowercased() == "tex" else { continue }
+                  directory || url.pathExtension.lowercased() == "tex" || MarkdownFile.supports(url) else { continue }
             let project = URL(fileURLWithPath: url.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: directory)
             if seen.insert(project).inserted { projects.append(project) }
             if projects.count == 5 { break }

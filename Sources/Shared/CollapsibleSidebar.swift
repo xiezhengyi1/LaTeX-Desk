@@ -7,50 +7,30 @@ struct CollapsibleSidebar<Expanded: View, Rail: View>: View {
   @ViewBuilder var rail: Rail
   @Environment(\.interfaceScale) private var interfaceScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var initialSidebarWidth: Double?
-
-  private var sidebarDivider: some View {
-    Color.clear
-      .frame(width: 7)
-      .frame(maxHeight: .infinity)
-      .overlay(alignment: .leading) {
-        Rectangle().fill(.separator).frame(width: 1)
-      }
-      .contentShape(Rectangle())
-      .gesture(
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-          .onChanged { value in
-            if initialSidebarWidth == nil { initialSidebarWidth = sidebarWidth }
-            let origin = initialSidebarWidth ?? sidebarWidth
-            sidebarWidth = min(350, max(148, origin + value.translation.width))
-          }
-          .onEnded { _ in initialSidebarWidth = nil }
-      )
-      .onHover { over in
-        if over { NSCursor.resizeLeftRight.set() } else { NSCursor.arrow.set() }
-      }
-  }
+  private let resizeGutter = PaneDivider.thickness / 2
 
   var body: some View {
-    ZStack(alignment: .leading) {
+    HStack(spacing: 0) {
+      rail
+        .frame(width: SidebarRail.width * interfaceScale)
+        .layoutPriority(1)
       if sidebarVisible {
         HStack(spacing: 0) {
           expanded
             .frame(width: sidebarWidth)
-          sidebarDivider
+            .deskCard(fill: DeskChrome.base)
+          PaneDivider(axis: .horizontal, position: sidebarWidth, range: 148...350, label: "调整侧栏宽度", showsLine: false) {
+            sidebarWidth = $0
+          }.frame(width: resizeGutter)
         }
-        .transition(.offset(x: -24).combined(with: .opacity))
-      } else {
-        rail
-          .transition(.opacity)
+        .transition(.opacity)
       }
     }
     .frame(
-      width: sidebarVisible ? sidebarWidth + 7 : SidebarRail.width * interfaceScale,
+      width: SidebarRail.width * interfaceScale + (sidebarVisible ? sidebarWidth + resizeGutter : 0),
       alignment: .leading
     )
     .clipped()
-    .overlay(alignment: .trailing) { if !sidebarVisible { Divider() } }
     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: sidebarVisible)
   }
 

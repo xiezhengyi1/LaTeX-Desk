@@ -4,7 +4,11 @@ import PDFKit
 import Quartz
 
 struct PDFPane: NSViewRepresentable {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.deskTabActive) private var active
+    @AppStorage("pdf.nightPaper") private var nightPaper = true
     let url: URL
+    var visible = true
     var temporary = false
     var index: PreviewIndex?
     var target: PDFPoint?
@@ -18,13 +22,16 @@ struct PDFPane: NSViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.autoScales = true
-        view.backgroundColor = .windowBackgroundColor
+        view.backgroundColor = DeskChrome.canvasColor
+        view.isHidden = !active || !visible
         return view
     }
 
     func updateNSView(_ view: PDFView, context: Context) {
         let coordinator = context.coordinator
         if let navigable = view as? NavigablePDFView {
+            navigable.setPaneVisible(active && visible)
+            navigable.nightPaper = scheme == .dark && nightPaper
             navigable.reverse = onReverse
             navigable.translate = onTranslate
         }
@@ -123,13 +130,19 @@ struct PDFPane: NSViewRepresentable {
 }
 
 struct AssetPreview: NSViewRepresentable {
+    @Environment(\.deskTabActive) private var active
     let url: URL
+    var visible = true
 
     func makeNSView(context: Context) -> QLPreviewView {
-        QLPreviewView(frame: .zero, style: .normal)
+        let view: QLPreviewView = QLPreviewView(frame: .zero, style: .normal)
+        view.isHidden = !active || !visible
+        return view
     }
 
     func updateNSView(_ view: QLPreviewView, context: Context) {
+        let hidden = !active || !visible
+        if view.isHidden != hidden { view.isHidden = hidden }
         if view.previewItem?.previewItemURL != url {
             view.previewItem = url as NSURL
         }

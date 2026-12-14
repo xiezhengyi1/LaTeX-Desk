@@ -3,6 +3,11 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dist="$root/dist"
+case "${1:-}" in
+    "") local_build=false ;;
+    --local) local_build=true ;;
+    *) echo 'Usage: scripts/build.sh [--local]' >&2; exit 64 ;;
+esac
 engine="${TECTONIC_BIN:-}"
 if [[ -z "$engine" ]]; then
     engine="$(command -v tectonic || true)"
@@ -28,9 +33,13 @@ trap 'rm -rf -- "$stage"' EXIT
 app="$stage/LaTeX Desk.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/bin"
-python3 "$root/scripts/tex-bundle.py" "$contents/Resources/texlive.zip"
 cp "$root/Info.plist" "$contents/"
-cp -R "$root/Resources/SVGEditor" "$contents/Resources/"
+if "$local_build"; then
+    /usr/bin/plutil -insert LaTeXDeskUseTeXCache -bool YES "$contents/Info.plist"
+else
+    python3 "$root/scripts/tex-bundle.py" "$contents/Resources/texlive.zip"
+fi
+cp -R "$root/Resources/ReaderIcons" "$root/Resources/SVGEditor" "$root/Resources/Markdown" "$root/Resources/EditorToolbar" "$contents/Resources/"
 cp "$root/ThirdParty/Tectonic-LICENSE" "$contents/Resources/"
 cp "$engine" "$contents/Resources/bin/tectonic"
 

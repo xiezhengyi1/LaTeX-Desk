@@ -8,6 +8,7 @@ struct BuildDiagnostic: Identifiable, Sendable {
     let message: String
     let source: URL?
     let line: Int?
+    var context: String? = nil
 }
 
 struct BuildResult: Sendable {
@@ -39,11 +40,20 @@ enum TeXCompiler {
         let process = Process()
         process.executableURL = engine
         process.currentDirectoryURL = main.deletingLastPathComponent()
-        guard let bundle = Bundle.main.url(forResource:"texlive",withExtension:"zip") else {
+        var arguments = ["--synctex", "--untrusted", "--color", "never", "--keep-logs", "--outdir", output.path,
+                         "./" + main.lastPathComponent]
+        if let bundle = Bundle.main.url(forResource: "texlive", withExtension: "zip") {
+            arguments.insert(contentsOf: ["--bundle", bundle.path], at: 0)
+        } else if Bundle.main.object(forInfoDictionaryKey: "LaTeXDeskUseTeXCache") as? Bool == true {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            if let bundle = support?.appendingPathComponent("LaTeX Desk/TeX/texlive.zip"),
+               FileManager.default.isReadableFile(atPath: bundle.path) {
+                arguments.insert(contentsOf: ["--bundle", bundle.path], at: 0)
+            }
+        } else {
             throw ProjectFileActions.error("安装包缺少离线 TeX 资源，请重新安装。")
         }
-        process.arguments = ["--bundle", bundle.path, "--synctex", "--untrusted", "--color", "never", "--keep-logs", "--outdir", output.path,
-                             "./" + main.lastPathComponent]
+        process.arguments = arguments
         process.standardOutput = logHandle
         process.standardError = logHandle
         try control.start(process)
@@ -51,9 +61,11 @@ enum TeXCompiler {
         if control.wasCancelled { throw CancellationError() }
 
         let log = String(decoding: try Data(contentsOf: logURL), as: UTF8.self)
-        let pdf = output.appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".pdf")
+        let stem = output.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
+        let pdf = stem.appendingPathExtension("pdf")
+        let transcript = (try? String(contentsOf: stem.appendingPathExtension("log"), encoding: .utf8)) ?? log
         let succeeded = process.terminationStatus == 0 && FileManager.default.fileExists(atPath: pdf.path)
-        var issues = diagnostics(from: log, main: main)
+        var issues = diagnostics(from: log, transcript: transcript, main: main)
         if !succeeded && !issues.contains(where: { $0.level == .error }) {
             issues.append(BuildDiagnostic(
                 level: .error,
@@ -65,10 +77,10 @@ enum TeXCompiler {
         return BuildResult(pdf: succeeded ? pdf : nil, log: log, diagnostics: issues)
     }
 
-    private static func diagnostics(from log: String, main: URL) -> [BuildDiagnostic] {
+    private static func diagnostics(from log: String, transcript: String, main: URL) -> [BuildDiagnostic] {
         let location = try! NSRegularExpression(pattern: #"^(.+?):(\d+)(?::\d+)?:\s*(.+)$"#)
         var seen = Set<String>()
-        return log.split(separator: "\n").compactMap { rawLine in
+        let issues: [BuildDiagnostic] = log.split(whereSeparator: \.isNewline).compactMap { rawLine in
             let text = String(rawLine)
             guard seen.insert(text).inserted else { return nil }
             let level: BuildDiagnostic.Level
@@ -80,6 +92,18 @@ enum TeXCompiler {
                 return nil
             }
             let body = String(text.dropFirst(level.rawValue.count + 2))
+            if body == "something bad happened inside XeTeX; its output follows:" ||
+                body == "the XeTeX engine had an unrecoverable error" { return nil }
+            if level == .error, body.contains("File ended while scanning"),
+               let (source, line) = DiagnosticLocation.unfinishedArgument(transcript, main: main) {
+                return BuildDiagnostic(level: level, message: "参数未闭合。请检查这一行开始的花括号。", source: source, line: line,
+                                       context: body)
+            }
+            if level == .error, body.contains("Emergency stop"), log.contains("no legal \\end found"),
+               let line = DiagnosticLocation.lastContentLine(in: main) {
+                return BuildDiagnostic(level: level, message: "读到文件末尾时，LaTeX 文档仍未结束。请检查 \\end{document} 和未闭合的环境。",
+                                       source: main, line: line, context: body)
+            }
             let nsBody = body as NSString
             guard let match = location.firstMatch(in: body, range: NSRange(location: 0, length: nsBody.length)) else {
                 return BuildDiagnostic(level: level, message: body, source: nil, line: nil)
@@ -87,15 +111,7 @@ enum TeXCompiler {
             let file = nsBody.substring(with: match.range(at: 1))
             let line = Int(nsBody.substring(with: match.range(at: 2)))
             let message = nsBody.substring(with: match.range(at: 3))
-            let dir = main.deletingLastPathComponent()
-            let source = file.hasPrefix("/") ? URL(fileURLWithPath: file) : dir.appendingPathComponent(file)
-            let resolved: URL
-            if source.pathExtension.isEmpty {
-                let tex = source.appendingPathExtension("tex")
-                resolved = FileManager.default.fileExists(atPath: tex.path) ? tex : source
-            } else {
-                resolved = source
-            }
+            let resolved = DiagnosticLocation.source(named: file, relativeTo: main)
             var detail = message
             if message.localizedCaseInsensitiveContains("Package svg Error"), message.contains("is missing"),
                let line, let source = try? SourceFile(url: resolved) {
@@ -108,7 +124,8 @@ enum TeXCompiler {
                     detail = "无法使用 \(figure) 的转换文件。请用 Inkscape 预生成 svg 宏包所需的 PDF 和文字文件。\n" + message
                 }
             }
-            return BuildDiagnostic(level: level, message: detail, source: resolved.standardizedFileURL, line: line)
+            return BuildDiagnostic(level: level, message: detail, source: resolved.resolvingSymlinksInPath().standardizedFileURL, line: line)
         }
+        return issues.filter { $0.level == .error } + issues.filter { $0.level == .warning }
     }
 }

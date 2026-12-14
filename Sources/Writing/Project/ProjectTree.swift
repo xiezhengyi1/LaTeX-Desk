@@ -11,14 +11,33 @@ struct ProjectItem: Identifiable {
     var fileURLs: [URL] { children?.flatMap(\.fileURLs) ?? [url] }
 }
 
+struct ProjectFileFilter {
+    static let noExtension = "∅"
+    var name = ""
+    var type = ""
+    var isActive: Bool { !name.isEmpty || !type.isEmpty }
+
+    static func fileType(_ url: URL) -> String {
+        let ext = url.pathExtension.lowercased()
+        return ext.isEmpty ? noExtension : ext
+    }
+}
+
 enum ProjectTree {
-    static func matching(_ query: String, in items: [ProjectItem]) -> [ProjectItem] {
-        guard !query.isEmpty else { return items }
+    static func fileTypes(in items: [ProjectItem]) -> [String] {
+        Set(items.flatMap(\.fileURLs).map(ProjectFileFilter.fileType)).sorted()
+    }
+
+    static func matching(_ filter: ProjectFileFilter, in items: [ProjectItem], parentMatches: Bool = false) -> [ProjectItem] {
         return items.compactMap { item in
-            if item.name.localizedCaseInsensitiveContains(query) { return item }
-            guard let children = item.children else { return nil }
-            let matches = matching(query, in: children)
-            return matches.isEmpty ? nil : ProjectItem(url: item.url, children: matches)
+            let nameMatches = parentMatches || filter.name.isEmpty || item.name.localizedCaseInsensitiveContains(filter.name)
+            if let children = item.children {
+                if nameMatches && filter.type.isEmpty { return item }
+                let matches = matching(filter, in: children, parentMatches: nameMatches)
+                return matches.isEmpty ? nil : ProjectItem(url: item.url, children: matches)
+            }
+            let typeMatches = filter.type.isEmpty || filter.type == ProjectFileFilter.fileType(item.url)
+            return nameMatches && typeMatches ? item : nil
         }
     }
 

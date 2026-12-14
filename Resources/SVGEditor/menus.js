@@ -17,13 +17,16 @@ function insertShape(kind){
     const w=camera.width*.14,h=camera.height*.10,c=insertionPoint;
     const n=createShape(kind,point(c.x-w/2,c.y-h/2),point(c.x+w/2,c.y+h/2));
     if(kind==="text")setAttrs(n,{x:c.x,y:c.y});
-    insertNode(n);if(kind==="text")editText(n);
+    insertNode(n);if(kind==="text")editText(n,{selectAll:true});
 }
-function insertSymbol(name){
-    const c=insertionPoint || boxCenter(camera),s=Math.min(camera.width,camera.height)*.085/24;
+function makeSymbol(name,c,size){
+    const s=size/24;
     const g=shape("g",{"data-desk-group":"1","data-desk-name":name,transform:"translate("+(c.x-12*s)+" "+(c.y-12*s)+") scale("+s+")"});
     g.append(shape("path",{d:symbols[name],fill:"none",stroke:"#333333","stroke-width":"1.7","stroke-linecap":"round","stroke-linejoin":"round"}));
-    insertNode(g);
+    return g;
+}
+function insertSymbol(name){
+    insertNode(makeSymbol(name,insertionPoint || boxCenter(camera),Math.min(camera.width,camera.height)*.085));
 }
 function insertVector(markup,name,keepPosition,target=null){
     const doc=new DOMParser().parseFromString(markup,"image/svg+xml");
@@ -60,12 +63,12 @@ function insertVector(markup,name,keepPosition,target=null){
     if(n.localName==="g")n.setAttribute("data-desk-group","1");
     if(name)n.setAttribute("data-desk-name",name);
     model.documentElement.append(n);
-    selected=[n];paint();
+    selected=[n];paint(false);
     if(!keepPosition){
         const r=bounds(n),st=transformState(n),at=(insertionPoint || boxCenter(camera)).matrixTransform(art.getScreenCTM());
         if(st){const c=boxCenter(r);transform(st,translate(at.x-c.x,at.y-c.y),true);}
     }
-    editDone();
+    updateConnections(true);commit();
 }
 function vectorDialog(target=null){
     $("vectorForm").reset();$("vectorError").textContent="";$("vectorDialog").showModal();
@@ -88,7 +91,9 @@ globalThis.svgDesk.vector=(markup,name)=>{try{insertVector(markup,name,false);}c
 
 const entry=(title,act,trail="",disabled=false)=>({title,act,trail,disabled});
 const branch=(title,children)=>({title,children});
-const commands=keys=>keys.map(key=>entry(arrangeNames[key] || editNames[key],()=>runAction(key),"",!enabled(key)));
+const editShortcuts={group:"⌘G",ungroup:"⇧⌘G",duplicate:"⌘D",copy:"⌘C",cut:"⌘X",paste:"⌘V",remove:"⌫",
+    forward:"⌘]",backward:"⌘[",front:"⇧⌘]",back:"⇧⌘["};
+const commands=keys=>keys.map(key=>entry(arrangeNames[key] || editNames[key],()=>runAction(key),editShortcuts[key],!enabled(key)));
 function shapeChoices(keys, action=insertShape) {
     return keys.map(kind=>({...entry(toolLabels[kind],()=>action(kind)), outline:kind}));
 }
@@ -101,26 +106,34 @@ function outlineIcon(kind) {
 }
 function insertEntries(){
     return [
-        branch("形状",shapeChoices(["rect","roundrect","ellipse","diamond","triangle","hexagon","process","database","note"])),
+        branch("形状",shapeChoices([...basicShapes,...flowShapes])),
+        branch("容器与泳道", [
+            entry("智能容器",()=>insertContainers("box")),
+            entry("横向泳道",()=>insertContainers("row")),
+            entry("纵向泳道",()=>insertContainers("column"))
+        ]),
         branch("图标",[...Object.keys(symbols).map(name=>entry(name,()=>insertSymbol(name))),null,
             entry("从 SVG 文件…",()=>post({kind:"importVector"})),entry("从 SVG 片段…",()=>vectorDialog())]),
         entry("文本框",()=>insertShape("text"),"T"),
-        branch("线条与连接符",["line",...connectorKinds].map(k=>entry(toolLabels[k],()=>insertShape(k)))),
+        branch("线条与连接符",connectorKinds.map(k=>entry(toolLabels[k],()=>insertShape(k)))),
         entry("图片…",()=>{imagePoint=insertionPoint;post({kind:"importImage"});}),
         branch("模板",[entry("判断流程",()=>template("flow")),entry("三层架构",()=>template("arch"))])
     ];
 }
 function arrangeEntries(){
-    return [...commands(["group","ungroup"]),null,
-        branch("对齐与分布",commands(alignKeys)),branch("图层顺序",commands(["front","forward","backward","back"])),
+    return [branch("自动布局",layoutEntries), ...commands(["group","ungroup"]),null,
+        branch("对齐与分布",[
+            ...commands(alignKeys),null,branch("对齐基准",Object.entries(alignmentReferences)
+                .map(([key,title])=>entry(title,()=>{alignmentReference=key;},key===alignmentReference?"✓":"")))
+        ]),branch("图层顺序",commands(layerKeys)),
         branch("旋转与翻转",commands(["flipX","flipY","rotate"])),
-        branch("统一尺寸",[["width","等宽"],["height","等高"],["both","同尺寸"]].map(([k,t])=>entry(t,()=>matchSize(k),"",selected.length<2))),
+        branch("统一尺寸",[["width","等宽"],["height","等高"],["both","同尺寸"]].map(([k,t])=>entry(t,()=>matchSize(k),"",arrangementObjects().length<2))),
         branch("复制并连线",[["e","向右"],["w","向左"],["n","向上"],["s","向下"]].map(([k,t])=>entry(t,()=>cloneConnected(k),"",selected.length!==1)))];
 }
 function canvasEntries(){
-    return [entry("对象列表",()=>showPanel("layers")),entry("画布尺寸…",()=>openCanvasSize()),
+    return [entry("对象列表",()=>showPanel("layers")),entry("画布范围（viewBox）…",openViewBox),
         entry("适应选区",()=>canvasCommand("fitSelected"),"",!selected.length),entry("裁到图形边界",()=>canvasCommand("crop")),
-        entry("查找与替换文字…",()=>canvasCommand("find")),null,
+        entry("查找与替换文字…",()=>canvasCommand("find"),"⌘F"),null,
         branch("论文插图",[
             ...(linkedFigurePath?[entry(linkedFigurePath,null,"",true)]:[]),
             entry(linkedFigurePath?"更改关联的 PDF…":"关联 PDF 并编译…",()=>post({kind:"linkFigure"})),
@@ -152,19 +165,23 @@ function enclosedObjects(n,candidates){
     }
     return inside;
 }
-function objectEntries(stack){
+function objectEntries(stack,members=[]){
     const frameNode=selected.length===1?selected[0]:null;
     const contents=enclosedObjects(frameNode);
     const selection=[];
     if(stack.length>1)selection.push(branch("选取重叠对象",stack.map(n=>entry(caption(n),()=>{choose([n]);surface.focus();},selected.includes(n)?"✓":""))));
+    if(members.length)selection.push(branch("选取组内对象",members.map(n=>entry(caption(n),()=>pick(n)))));
     if(contents.length)selection.push(entry("连同框内对象选择",()=>{choose([frameNode,...contents]);surface.focus();}));
 
-    const line=selected.some(n=>n.matches("line,path,polyline"));
-    const routed=selected.some(n=>n.hasAttribute("data-desk-connector"));
+    const line=selected.some(isLine);
+    const reversible=selected.some(n=>ends(preview.get(n)));
+    const bend=selected.some(n=>n.hasAttribute("data-desk-bend") ||
+        n.localName==="polyline" && (isElbow(n) || preview.get(n).points.numberOfItems>2));
     return [entry("属性…",()=>showPanel("properties")),entry("编辑文字",()=>beginLabel(selected[0]),"↵",selected.length!==1),
-        ...selection,null,...commands(["copy","cut","duplicate"]),branch("排列",arrangeEntries()),entry("格式刷",startBrush),
+        ...selection,branch("容器与泳道",containerEntries(frameNode)),entry("保存到我的图形…",()=>stencilDialog()),
+        null,...commands(["copy","cut","duplicate"]),branch("排列",arrangeEntries()),entry("格式刷",startBrush),
         branch("替换外形",shapeChoices(["rect","roundrect","ellipse","diamond","hexagon"],replaceOutline)),
-        ...(line?[branch("连接符",[entry("反转方向",reverseConnector,"",!routed),entry("重置折点",resetBend,"",!routed),
+        ...(line?[branch("线条",[entry("端点样式与大小…",()=>showPanel("properties")),entry("反转方向",reverseConnector,"",!reversible),entry("重置折点",resetBend,"",!bend),
             ...[["end","末端箭头"],["start","起点箭头"],["both","双向箭头"],["none","无箭头"]].map(([v,t])=>entry(t,()=>setArrowHeads(v)))])]:[]),
         entry("编辑对象 SVG…",()=>vectorDialog(selected[0]),"",selected.length!==1),null,...commands(["lock","remove"])];
 }
@@ -205,7 +222,7 @@ function positionMenu(panel,x,y) {
 function openChild(parent,opener,items,focus=false) {
     if(opener.getAttribute("aria-expanded")!=="true"){
         closeChildren(parent);
-        const panel=makeMenu(items,opener.title);
+        const panel=makeMenu(typeof items==="function"?items():items,opener.title);
         opener.setAttribute("aria-expanded","true");
         opener.setAttribute("aria-controls",panel.id);
         const row=opener.getBoundingClientRect(), box=parent.getBoundingClientRect();
@@ -289,10 +306,11 @@ for(const [id,items] of [["insertMenu",insertEntries],["arrangeMenu",arrangeEntr
 }
 surface.oncontextmenu=e=>{
     if(!art || e.target===$("inline"))return;
-    e.preventDefault();const p=screenPoint(e),target=hitAt(p,e.metaKey);
+    e.preventDefault();const p=screenPoint(e),drill=e.metaKey,target=drill?hitAt(p,true):guardedHit(p,e);
     insertionPoint=inRoot(p);
     if(!target)choose([]);else if(!selected.includes(target))choose([target]);
-    openMenu(target?objectEntries(hitStack(p,e.metaKey)):[...insertEntries(),null,...commands(["paste"]),entry("画布尺寸…",()=>openCanvasSize())],e.clientX,e.clientY,surface);
+    const members=target?.getAttribute("data-desk-group")==="1"?hitStack(p,true).filter(n=>n!==target && target.contains(n)):[];
+    openMenu(target?objectEntries(hitStack(p,drill),members):[...insertEntries(),null,...commands(["paste"]),entry("画布范围（viewBox）…",openViewBox)],e.clientX,e.clientY,surface);
 };
 document.addEventListener("pointerdown",e=>{if(!e.target.closest("#context"))dismissMenu();},true);
 menuRoot.onkeydown=e=>{
@@ -314,4 +332,4 @@ menuRoot.onkeydown=e=>{
 };
 window.addEventListener("resize",()=>{if(!menuRoot.hidden)dismissMenu(true);});
 window.addEventListener("blur",()=>dismissMenu());
-$("canvasMode").setAttribute("aria-pressed","true");post({kind:"ready"});
+$("canvasMode").setAttribute("aria-pressed","true");

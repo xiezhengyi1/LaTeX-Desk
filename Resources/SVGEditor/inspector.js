@@ -27,6 +27,7 @@ for(const [i,key] of dimensions.entries()){
     input.onchange=()=>{
         if(!selected.length || !input.value || !input.validity.valid)return;
         const box=selectionBox(), delta=Number(input.value)-box[key], m=art.getScreenCTM();
+        if(Math.abs(delta)<1e-7)return;
         let change;
         if(i<2)change=translate(i===0?delta*m.a:0,i===1?delta*m.d:0);
         else {
@@ -36,8 +37,8 @@ for(const [i,key] of dimensions.entries()){
             change=around(c,new DOMMatrix().scale(i===2?scale:1,i===3?scale:1));
         }
         const states=i<2?selected.map(transformState).filter(Boolean):resizeStates(selected);
-        for(const state of states)transform(state,change,true);
-        editDone();
+        applyArrangement(states.map(state=>({state,matrix:change})));
+        if(i>=2)indicateSizeAlignment(i===2?"x":"y");
     };
 }
 $("resizeMode").onchange=e=>{
@@ -49,6 +50,64 @@ function rgbHex(css){
     const rgb=css.match(/^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
     return rgb?"#"+rgb.slice(1,4).map(n=>Number(n).toString(16).padStart(2,"0")).join(""):"#000000";
 }
+const colorFields=["fill","stroke","textColor","textBackground"];
+let colorRequest=null,colorRequestID=0;
+for(const field of colorFields){
+    const input=$(field),label=document.querySelector(`label[for="${field}"]`).textContent;
+    const pick=document.createElement("button");
+    pick.type="button";pick.className="sample-color";
+    pick.title=pick.ariaLabel="拾取"+label;
+    pick.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5m-2.5-2.5 2.9-2.9a1.4 1.4 0 0 0-2-2l-2.9 2.9M13 6l-8 8v4h4l8-8M5 18l-2 2"/></svg>';
+    pick.onclick=()=>{
+        colorRequest={id:++colorRequestID,field,model,selection:[...selected],label:currentLabel};
+        post({kind:"sampleColor",id:colorRequest.id});
+    };
+    input.after(pick);
+}
+function applySampledColor(id,color) {
+    if(colorRequest?.id!==id)return;
+    const request=colorRequest;
+    colorRequest=null;
+    if(raw || suspended || request.model!==model || request.selection.length!==selected.length ||
+        !request.selection.every((node,i)=>node===selected[i]) ||
+        (request.field.startsWith("text") && request.label!==currentLabel) || !/^#[0-9a-f]{6}$/i.test(color || ""))return;
+    const input=$(request.field);
+    input.value=color;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+}
+for(const side of arrowEnds){
+    const style=$("arrow-style-"+side),size=$("arrow-size-"+side);
+    for(const [kind,label] of [["","混合"],["none","无"],...Object.entries(arrowStyles).map(([key,design])=>[key,design.label]),["custom","原 SVG 样式"]]){
+        const option=new Option(label,kind);
+        option.disabled=!kind || kind==="custom";
+        style.add(option);
+    }
+    style.onchange=()=>changeArrow(side,{kind:style.value});
+    size.onchange=()=>{
+        if(size.validity.valid && size.value)changeArrow(side,{size:Number(size.value)});
+        else syncArrowFields();
+    };
+    $("arrow-smaller-"+side).onclick=()=>changeArrow(side,{scale:1/1.1});
+    $("arrow-larger-"+side).onclick=()=>changeArrow(side,{scale:1.1});
+}
+function syncArrowFields(){
+    const styles=$("lineEnds");
+    styles.hidden=!selected.length || !selected.every(isLine);
+    if(styles.hidden)return;
+    const routes = selected.map(wireRoute);
+    $("routing").disabled = selected.some(n => !ends(preview.get(n)));
+    $("routing").value = routes.every(route => route === routes[0]) ? routes[0] : "";
+    $("autoRoute").disabled = !selected.some(n => n.hasAttribute("data-desk-start") || n.hasAttribute("data-desk-end"));
+    for(const side of arrowEnds){
+        const values=selected.map(n=>arrowAt(n,side)),first=values[0];
+        const style=$("arrow-style-"+side),size=$("arrow-size-"+side);
+        style.value=values.every(value=>value.kind===first.kind)?first.kind:"";
+        const enabled=values.filter(value=>value.kind!=="none" && (value.kind!=="custom" || value.definition));
+        size.disabled=$("arrow-smaller-"+side).disabled=$("arrow-larger-"+side).disabled=!enabled.length;
+        size.placeholder=enabled.length?"混合":"—";
+        size.value=enabled.length && enabled.every(value=>value.size===enabled[0].size)?enabled[0].size:"";
+    }
+}
 let currentLabel=null, activeRun=null;
 function labelRuns(t){
     if(plainLabel(t))return [];
@@ -59,11 +118,16 @@ function labelRuns(t){
     }
     return runs;
 }
-function labelNodes(n){return n?.matches("text")?[n]:[...(n?.querySelectorAll("text") || [])].filter(t=>!locked(t) && !t.closest(resources));}
+function labelNodes(n){
+    if(!n)return [];
+    if(n.matches("text"))return [n];
+    const {labels}=connectionIndex ??= indexConnections();
+    return [...new Set([...n.querySelectorAll("text"),...(labels.get(n) || [])])].filter(t=>!locked(t) && !t.closest(resources));
+}
 function labelFrame(t){
-    const owner=t.parentElement;
+    const item=t.closest(textBoxSelector) || t, owner=item.parentElement;
     if(owner.localName!=="g")return null;
-    const members=[...owner.children].filter(e=>e.matches(tags) && !e.matches("text") && preview.has(e));
+    const members=[...owner.children].filter(e=>e!==item && e.matches(tags) && !e.matches("text") && preview.has(e));
     if(!members.length)return null;
     const r=union(members.map(bounds)),inv=preview.get(t).getScreenCTM()?.inverse();
     if(!inv)return null;
@@ -81,7 +145,8 @@ function syncProperties(){
     const body=frame.contentWindow.getComputedStyle(preview.get(styleTargets(selected[0],"fill")[0]));
     $("fill").value=rgbHex(body.fill);$("stroke").value=rgbHex(body.stroke);
     $("pen").value=parseFloat(body.strokeWidth) || 0;
-    const pattern=body.strokeDasharray.replaceAll("px","").split(/[ ,]+/).join(" ");
+    syncArrowFields();
+    const pattern=originalDash(preview.get(styleTargets(selected[0],"fill")[0]),body).replaceAll("px","").split(/[ ,]+/).join(" ");
     $("dash").value=pattern==="none"?"":pattern;
     $("alpha").value=Math.round(parseFloat(css.opacity)*100);
     const labels=labelNodes(n);
@@ -93,6 +158,8 @@ function syncProperties(){
     $("addLabel").hidden=!!currentLabel || !n || n.matches("image,use,switch,foreignObject");
     if(!currentLabel)return;
     const t=currentLabel,style=frame.contentWindow.getComputedStyle(preview.get(t));
+    $("lineLabelPositionField").hidden=!labelWire(t);
+    $("lineLabelPosition").value=round(100*wireLabelPosition(t));
     const runs=labelRuns(t);
     if(!runs.includes(activeRun))activeRun=runs[0] || null;
     const runPicker=$("textRun");runPicker.replaceChildren();
@@ -105,6 +172,9 @@ function syncProperties(){
     $("lineSpacing").value=t.getAttribute("data-desk-leading") || "1.2";
     $("family").value=style.fontFamily.replaceAll('"','');
     $("fontSize").value=parseFloat(style.fontSize);$("textColor").value=rgbHex(style.fill);
+    const background=labelBackground(t);
+    $("textBackground").value=background?.getAttribute("fill") || "#ffffff";
+    $("clearTextBackground").disabled=!background || background.getAttribute("display")==="none";
     $("bold").setAttribute("aria-pressed",parseInt(style.fontWeight)>=600 || style.fontWeight==="bold");
     $("italic").setAttribute("aria-pressed",style.fontStyle==="italic");
     $("textAlign").value=style.textAnchor || "start";$("textVertical").value=t.getAttribute("data-desk-valign") || "middle";
@@ -113,6 +183,10 @@ function syncProperties(){
     for(const id of ["textVertical","inset"])$(id).disabled=!hasFrame;
 }
 $("textTarget").onchange=e=>{currentLabel=labelNodes(selected[0])[Number(e.target.value)];syncProperties();};
+$("lineLabelPosition").onchange=e=>{
+    if(!labelWire(currentLabel) || !e.target.value || !e.target.validity.valid)return;
+    setWireLabelPosition(currentLabel,Number(e.target.value)/100);editDone();
+};
 $("addLabel").onclick=()=>beginLabel(selected[0]);
 $("alpha").onchange=e=>{if(!e.target.value || !e.target.validity.valid)return;for(const n of selected)n.style.opacity=Number(e.target.value)/100;editDone();};
 $("textRun").onchange=e=>{activeRun=labelRuns(currentLabel)[Number(e.target.value)];syncProperties();};
@@ -130,9 +204,11 @@ function editInspectorContent(e){
     if(value===(activeRun?activeRun.data:labelValue(currentLabel)))return;
     if(editedLabel!==target){remember(past,source);future.length=0;editedLabel=target;}
     if(activeRun){
-        activeRun.data=value;paint();
+        activeRun.data=value;paint(false);
+        syncLabelBackground(currentLabel);
     }else writeLabel(currentLabel,value);
-    updateConnections(true);send(serialize());syncUI();
+    layerTree=null;
+    updateConnections(true,affectedConnections([currentLabel]));send(serialize());syncUI();
 }
 $("labelContent").oninput=$("labelContent").onchange=editInspectorContent;
 $("labelContent").onblur=()=>{editedLabel=null;};
@@ -161,6 +237,25 @@ function changeType(key,value){
 $("family").onchange=e=>changeType("font-family",e.target.value.trim());
 $("fontSize").onchange=e=>{if(e.target.validity.valid && e.target.value)changeType("font-size",e.target.value+"px");};
 $("textColor").onchange=e=>changeType("fill",e.target.value);
+function changeLabelBackground(color){
+    const text=currentLabel;
+    if(!text || locked(text))return;
+    let background=labelBackground(text);
+    if(!background){
+        if(!color)return;
+        const box=shape("g",{"data-desk-text-box":"1","data-desk-group":"1","data-desk-name":"文本框"});
+        background=shape("rect",{"data-desk-text-background":"1",stroke:"none"});
+        text.before(box);box.append(background,text);
+        selected=selected.map(item=>item===text?box:item);
+    }
+    if(color){
+        background.setAttribute("fill",color);
+        background.removeAttribute("display");
+    }else background.setAttribute("display","none");
+    editDone();
+}
+$("textBackground").onchange=event=>changeLabelBackground(event.target.value);
+$("clearTextBackground").onclick=()=>changeLabelBackground(null);
 $("bold").onclick=()=>changeType("font-weight",$("bold").getAttribute("aria-pressed")==="true"?"normal":"bold");
 $("italic").onclick=()=>changeType("font-style",$("italic").getAttribute("aria-pressed")==="true"?"normal":"italic");
 function positionLabel(){

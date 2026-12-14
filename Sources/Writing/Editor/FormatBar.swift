@@ -145,38 +145,45 @@ struct FormatBar: View {
     ]
 
     var body: some View {
-        let width = 26 * interfaceScale
-        let gap = 2 * interfaceScale
-        let column = GridItem(.adaptive(minimum: width, maximum: width), spacing: gap)
-        LazyVGrid(columns: [column], alignment: .leading, spacing: gap) {
-            ForEach(actions) { action in
-                Button {
-                    if let view = target.view { action.apply(to: view) }
-                } label: {
-                    action.toolbarLabel
-                        .fontWeight(.medium)
-                        .frame(width: width, height: 23 * interfaceScale)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(action.title)
-                .accessibilityHint(Text(verbatim: action.hint))
-                .onHover { inside in
-                    if inside { hovered = action }
-                    else if hovered == action { hovered = nil }
-                }
-                .anchorPreference(key: HoveredFormatAnchor.self, value: .bounds) {
-                    hovered == action ? $0 : nil
+        let scale = interfaceScale
+        let width = EditorToolStrip.controlWidth(scale)
+        let height = EditorToolStrip.controlHeight(scale)
+        ScrollView(.horizontal) {
+            HStack(spacing: EditorToolStrip.gap(scale)) {
+                ForEach(actions) { action in
+                    Button {
+                        if let view = target.view { action.apply(to: view) }
+                    } label: {
+                        action.toolbarLabel
+                            .font(.system(size: action.isHeading || action == .monospace ? EditorToolStrip.font(scale) : EditorToolStrip.glyph(scale),
+                                          weight: .medium))
+                            .frame(width: width, height: height)
+                            .background(hovered == action ? Color.primary.opacity(0.09) : .clear,
+                                        in: RoundedRectangle(cornerRadius: EditorToolStrip.radius(scale)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(action.title)
+                    .accessibilityHint(Text(verbatim: action.hint))
+                    .onHover { inside in
+                        if inside { hovered = action }
+                        else if hovered == action { hovered = nil }
+                    }
+                    .anchorPreference(key: HoveredFormatAnchor.self, value: .bounds) {
+                        hovered == action ? $0 : nil
+                    }
                 }
             }
+            .padding(.horizontal, EditorToolStrip.inset(scale))
+            .frame(height: EditorToolStrip.height(scale))
         }
-        .frame(maxWidth: (width + gap) * CGFloat(actions.count) - gap)
+        .scrollIndicators(.hidden)
+        .frame(height: EditorToolStrip.height(scale))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3 * interfaceScale)
-        .font(.system(size: 12 * interfaceScale))
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Color(nsColor: .textBackgroundColor))
+        .font(.system(size: EditorToolStrip.font(scale)))
+        .imageScale(.medium)
+        .background(DeskChrome.canvas)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.14)).frame(height: 1) }
         .overlayPreferenceValue(HoveredFormatAnchor.self) { anchor in
             if let hovered, let anchor {
                 GeometryReader { bar in
@@ -187,8 +194,9 @@ struct FormatBar: View {
                         .fixedSize()
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
-                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                        .background(DeskChrome.canvas, in: RoundedRectangle(cornerRadius: 5))
+                        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.14)) }
+                        .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                         .visualEffect { label, geometry in
                             let x = min(button.midX - geometry.size.width / 2, width - geometry.size.width - 3)
                             return label.offset(x: max(3, x), y: button.maxY + 3)

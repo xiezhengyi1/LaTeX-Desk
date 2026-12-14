@@ -1,2 +1,6 @@
 /dist/
 .DS_Store
+
+/Windows/node_modules/
+/Windows/ui/
+/Windows/out/

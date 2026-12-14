@@ -1,0 +1,105 @@
+.desk-editor-toolbar {
+  --tool-control: calc(27px * var(--editor-scale, 1));
+  --tool-inset: calc(8px * var(--editor-scale, 1));
+  --tool-gap: calc(2px * var(--editor-scale, 1));
+  --tool-font: calc(12px * var(--editor-scale, 1));
+  --tool-glyph: calc(15px * var(--editor-scale, 1));
+  --tool-radius: calc(5px * var(--editor-scale, 1));
+  --tool-paper: #fff;
+  --tool-ink: #242424;
+  --tool-hover: color-mix(in srgb, var(--tool-ink) 9%, transparent);
+  --tool-active: color-mix(in srgb, var(--tool-ink) 14%, transparent);
+  --tool-rule: color-mix(in srgb, var(--tool-ink) 14%, transparent);
+}
+:is(:root.dark, :root[data-theme="dark"]) .desk-editor-toolbar {
+  --tool-paper: #141518;
+  --tool-ink: #eee;
+}
+header.desk-editor-toolbar, #document .milkdown .desk-editor-toolbar {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  height: var(--tool-height);
+  min-height: 0;
+  gap: var(--tool-gap);
+  padding: 0 var(--tool-inset);
+  font: 500 var(--tool-font) -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--tool-ink);
+  background: var(--tool-paper);
+  border-bottom: 1px solid var(--tool-rule);
+}
+.desk-editor-toolbar .desk-tool-segments {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--tool-gap);
+  margin-right: calc(3 * var(--tool-gap));
+}
+.desk-editor-toolbar .desk-tool-button,
+#document .milkdown .desk-editor-toolbar :is(.desk-tool-button, .top-bar-heading-button, .top-bar-item) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tool-control);
+  height: var(--tool-control-height);
+  padding: 0 calc(var(--tool-inset) * .75);
+  margin: 0;
+  border: 0;
+  border-radius: var(--tool-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.desk-editor-toolbar:not(.milkdown-top-bar) .desk-tool-button:hover:not(:disabled) { background: var(--tool-hover); }
+.desk-editor-toolbar:not(.milkdown-top-bar) .desk-tool-button:is([aria-pressed="true"],[aria-expanded="true"],.active) {
+  background: var(--tool-active);
+}
+.desk-editor-toolbar .desk-tool-button:focus-visible,
+#document .milkdown .desk-editor-toolbar :is(.desk-tool-button, .top-bar-heading-button, .top-bar-item):focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}
+.desk-editor-toolbar .desk-tool-button:disabled { opacity: .35; cursor: default; }
+.desk-editor-toolbar .desk-tool-button svg,
+#document .milkdown .desk-editor-toolbar :is(.top-bar-heading-button, .top-bar-item) svg {
+  width: var(--tool-glyph);
+  height: var(--tool-glyph);
+  color: inherit;
+  fill: currentColor;
+}
+.desk-editor-toolbar .desk-tool-rule,
+#document .milkdown .desk-editor-toolbar .top-bar-divider {
+  width: 1px;
+  height: calc(var(--tool-control-height) * .66);
+  flex: none;
+  background: var(--tool-rule);
+  margin: 0 var(--tool-gap);
+}
+.desk-toolbar-tip {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  box-shadow: 0 1px 6px #0003;
+  background: #fff;
+  color: #242424;
+  border: 1px solid #dedede;
+  font: 500 calc(12px * var(--editor-scale, 1)) -apple-system, BlinkMacSystemFont, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.desk-toolbar-tip[hidden] { display: none; }
+:is(:root.dark, :root[data-theme="dark"]) .desk-toolbar-tip {
+  background: #292a2d;
+  color: #eee;
+  border-color: #414246;
+}
+.desk-toolbar-tip kbd { font: inherit; color: inherit; opacity: .72; }

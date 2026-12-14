@@ -3,12 +3,15 @@ import SwiftUI
 struct ProjectNavigation: View {
     @Environment(\.interfaceScale) private var interfaceScale
     @ObservedObject var workspace: Workspace
-    let entry: SidebarEntry
-    @State private var searching = false
+    @Binding var entry: SidebarEntry
     @State private var query = ""
     @FocusState private var searchFocus: Bool
+    private var searching: Bool { entry == .search }
 
     private var outline: [NavigationHit] {
+        if let file = workspace.selected, MarkdownFile.supports(file) {
+            return MarkdownOutline.rows(workspace.index[file]?.outline ?? [], file: file)
+        }
         guard let main = workspace.main else { return [] }
         return ProjectOutline.rows(main: main, selected: workspace.selected, index: workspace.index)
     }
@@ -29,16 +32,14 @@ struct ProjectNavigation: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(searching ? "项目搜索" : "章节导航").font(.system(size: 11 * interfaceScale, weight: .medium)).foregroundStyle(.secondary)
-                Spacer()
+            PanelHeader(searching ? "项目搜索" : "章节导航") {
                 Button {
-                    searching.toggle()
-                    searchFocus = searching
+                    entry = searching ? .outline : .search
                 } label: { Image(systemName: searching ? "list.bullet.indent" : "magnifyingglass") }
                 .buttonStyle(.borderless).help(searching ? "显示章节导航" : "搜索项目源码")
                 .accessibilityLabel(searching ? "显示章节导航" : "搜索项目源码")
-            }.padding(.horizontal, 13).frame(height: 32 * interfaceScale)
+            }
+            Divider()
             if searching {
                 TextField("搜索项目源码", text: $query).focused($searchFocus).textFieldStyle(.roundedBorder)
                     .onAppear { searchFocus = true }
@@ -70,43 +71,22 @@ struct ProjectNavigation: View {
                         }
                     }.padding(.horizontal, 7)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onAppear {
-                    if entry == .outline, let row = rows.first(where: { $0.isCurrent }) { reader.scrollTo(row.id, anchor: .center) }
+                .onChange(of: entry, initial: true) { _, new in
+                    if new == .outline, let row = rows.first(where: { $0.isCurrent }) { reader.scrollTo(row.id, anchor: .center) }
                 }
             }
-        }.onAppear {
-            searching = entry == .search
-            searchFocus = searching
+        }.onChange(of: entry, initial: true) { _, new in
+            searchFocus = new == .search
         }.accessibilityIdentifier("project-navigation")
     }
 
     private func outlineRow(_ row: OutlineRow) -> some View {
         let folded = workspace.foldedHeadings.contains(row.id)
-        let size = row.depth == 0 ? 13.0 : row.depth == 1 ? 12.0 : 11.5
-        let weight: Font.Weight = row.depth == 0 ? .semibold : row.depth == 1 ? .medium : .regular
-        let action = folded ? "展开子标题" : "收起子标题"
-        return HStack(spacing: 1) {
-            if row.hasChildren {
-                Button {
-                    if folded { workspace.foldedHeadings.remove(row.id) }
-                    else { workspace.foldedHeadings.insert(row.id) }
-                } label: {
-                    Image(systemName: folded ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 9 * interfaceScale, weight: .semibold))
-                        .frame(width: 20 * interfaceScale, height: 24 * interfaceScale).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(.secondary).help(action)
-                    .accessibilityLabel(action + "，" + row.hit.title)
-            } else { Color.clear.frame(width: 20 * interfaceScale, height: 1).accessibilityHidden(true) }
-            Button { workspace.go(row.hit.url, row.hit.line) } label: {
-                Text(row.hit.title).font(.system(size: size * interfaceScale, weight: weight))
-                    .foregroundStyle(row.depth > 1 ? Color.secondary : Color.primary)
-                    .lineLimit(2).multilineTextAlignment(.leading)
-                    .padding(.vertical, (row.depth == 0 ? 6 : 4) * interfaceScale)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("\(row.hit.title)\n\(workspace.relativePath(row.hit.url)) · \(row.hit.line)")
-        }
-        .padding(.leading, CGFloat(row.depth) * 12 * interfaceScale)
-        .background(row.isCurrent ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        .padding(.top, (row.depth == 0 ? 5 : 1) * interfaceScale)
+        return OutlineHeadingRow(title: row.hit.title, depth: row.depth, hasChildren: row.hasChildren,
+                                 folded: folded, isCurrent: row.isCurrent,
+                                 hint: "\(row.hit.title)\n\(workspace.relativePath(row.hit.url)) · \(row.hit.line)") {
+            if folded { workspace.foldedHeadings.remove(row.id) }
+            else { workspace.foldedHeadings.insert(row.id) }
+        } activate: { workspace.go(row.hit.url, row.hit.line) }
     }
 }

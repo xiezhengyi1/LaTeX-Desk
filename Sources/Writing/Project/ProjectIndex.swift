@@ -23,10 +23,17 @@ struct IndexedSource {
 
     init(_ text: String, url: URL) {
         let ns = text as NSString
-        let structure = SourceStructure(text, indexOutline: true)
-        textMacros = TextMacroFile(text, structure: structure)
+        let markdown = MarkdownFile.supports(url)
+        let structure = SourceStructure(text, indexOutline: true, usesTeX: !markdown)
+        textMacros = TextMacroFile(markdown ? "" : text, structure: structure)
         lines = structure.lineStarts.map { start in
             ns.substring(with: ns.lineRange(for: NSRange(location: start, length: 0))).trimmingCharacters(in: .newlines)
+        }
+        if markdown {
+            outline = MarkdownOutline.entries(text)
+            labels = []
+            citations = []
+            return
         }
         outline = structure.outline
         var refs = [String](), cites = [String]()

@@ -11,11 +11,11 @@ struct PanelHeader<Actions: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8 * scale) {
             Text(title).lineLimit(1).fontWeight(.semibold).truncationMode(.middle)
             Spacer(minLength: 4)
             actions
-        }.font(.system(size: 12 * scale)).buttonStyle(.borderless)
-            .padding(.horizontal, 12).frame(height: max(32, 36 * scale))
+        }.buttonStyle(.borderless)
+            .deskHeader(scale, inset: 10, height: DeskChrome.tabHeight(scale))
     }
 }

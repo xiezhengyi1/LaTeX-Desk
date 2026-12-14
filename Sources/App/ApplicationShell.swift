@@ -6,7 +6,9 @@ enum DeskScreen { case home, writing, reading }
 @MainActor
 final class AppNavigation: ObservableObject {
   @Published var screen = DeskScreen.home
-  lazy var library = ReadingLibrary()
+  private let libraryDirectory: URL?
+  lazy var library = libraryDirectory.map { ReadingLibrary(directory: $0) } ?? ReadingLibrary()
+  init(libraryDirectory: URL? = nil) { self.libraryDirectory = libraryDirectory }
 }
 
 struct ApplicationShell: View {
@@ -15,26 +17,25 @@ struct ApplicationShell: View {
   @ObservedObject var preferences: EditorPreferences
   @Environment(\.dismissWindow) private var dismissWindow
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var showHome = true
+  @Environment(\.deskTabActive) private var active
+  let windowModel: DeskWindow
+  @State private var showHome = false
   @State private var departing = false
   var body: some View {
     ZStack {
       switch navigation.screen {
       case .home: Color(nsColor: .textBackgroundColor)
-      case .writing: WritingView(workspace: workspace, preferences: preferences)
-      case .reading: ReadingView(library: navigation.library)
+      case .writing: WritingView(workspace: workspace, preferences: preferences, windowModel: windowModel)
+      case .reading:
+        if let tab = windowModel.libraryTab {
+          ReadingWorkspace(libraryTab: tab, library: navigation.library, model: windowModel)
+        }
       }
       if showHome {
         WelcomeView(
           choosing: workspace.choosingFile, opening: workspace.openingProject, departing: departing,
           openFolder: { workspace.showOpen(.folder) },
-          enterWriting: {
-            if workspace.folder == nil {
-              workspace.showOpen(.folder)
-            } else {
-              navigation.screen = .writing
-            }
-          }, enterReading: { navigation.screen = .reading }, openProject: workspace.open
+          enterWriting: { switchMode(.writing) }, enterReading: { switchMode(.reading) }, openProject: workspace.open
         )
         .allowsHitTesting(!departing && !workspace.openingProject)
         .background(Color(nsColor: .textBackgroundColor).opacity(departing ? 0 : 1))
@@ -44,15 +45,26 @@ struct ApplicationShell: View {
     .font(.system(size: NSFont.systemFontSize * preferences.interfaceScale))
     .environment(\.interfaceScale, preferences.interfaceScale)
     .tint(.primary)
+    .toolbarBackground(navigation.screen == .home ? Color(nsColor: .textBackgroundColor) : DeskChrome.base,
+                       for: .windowToolbar)
     .preferredColorScheme(preferences.theme.colorScheme)
     .onChange(of: preferences.theme, initial: true) { _, theme in
       NSApplication.shared.appearance = theme.appearance
     }
     .toolbar {
-      if navigation.screen != .home {
+      if active && navigation.screen == .home {
+        ToolbarItem(placement: .navigation) { TabSwitcherMenu(model: windowModel) }
+      }
+      if active && navigation.screen != .home {
+        ToolbarItem(placement: .navigation) {
+          Picker("工作模式", selection: Binding(get: { navigation.screen }, set: switchMode)) {
+            Text("写稿").tag(DeskScreen.writing)
+            Text("阅读").tag(DeskScreen.reading)
+          }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
         ToolbarItem(placement: .navigation) {
           Button {
-            navigation.screen = .home
+            windowModel.switchTo(.home)
           } label: {
             Image(systemName: "house")
           }
@@ -60,11 +72,11 @@ struct ApplicationShell: View {
         }
       }
     }
-    .onReceive(workspace.didOpenProject) { navigation.screen = .writing }
+
     .onChange(of: navigation.screen, initial: true) { previous, screen in
       if previous == .writing && screen != .writing {
         workspace.setPreviewWindowVisible(false)
-        for pane in DeskPane.allCases { dismissWindow(id: pane.rawValue) }
+        for pane in DeskPane.writing { dismissWindow(id: pane.rawValue, value: workspace.id) }
       }
       if screen == .home {
         departing = false
@@ -85,15 +97,18 @@ struct ApplicationShell: View {
         }
       }
     }
-    .onDisappear { workspace.setPreviewWindowVisible(false) }
+
     .fileImporter(
       isPresented: $workspace.choosingFile,
       allowedContentTypes: workspace.openTarget == .folder
         ? [.folder]
-        : [UTType(filenameExtension: "tex") ?? .data],
+        : ["tex", "md", "markdown"].compactMap { UTType(filenameExtension: $0) },
       allowsMultipleSelection: false
     ) { selection in
       workspace.completeOpen(selection)
+      if case .failure(let error) = selection, (error as NSError).code == NSUserCancelledError {
+        windowModel.cancelProjectPicker(workspace)
+      }
     }
     .alert(
       "LaTeX Desk",
@@ -105,6 +120,15 @@ struct ApplicationShell: View {
       Button("好", role: .cancel) {}
     } message: {
       Text(workspace.alert ?? "")
+    }
+  }
+  private func switchMode(_ screen: DeskScreen) {
+    if screen == .reading || (navigation.screen != .home && screen != navigation.screen) {
+      windowModel.switchTo(screen)
+    } else if screen == .writing && workspace.folder == nil {
+      workspace.showOpen(.folder)
+    } else {
+      navigation.screen = screen
     }
   }
 }
@@ -119,8 +143,42 @@ struct WritingPaneWindow: View {
   var body: some View {
     if navigation.screen == .writing {
       WritingView(workspace: workspace, preferences: preferences, isolated: pane)
+        .environment(\.dismissPaneWindow, { dismissWindow(id: pane.rawValue, value: workspace.id) })
+        .background(DetachedWriterRegistration(workspace: workspace))
+        .onReceive(workspace.willEnd) { dismissWindow(id: pane.rawValue, value: workspace.id) }
     } else {
-      Color.clear.onAppear { dismissWindow(id: pane.rawValue) }
+      Color.clear.onAppear { dismissWindow(id: pane.rawValue, value: workspace.id) }
     }
+  }
+}
+
+private struct DetachedWriterRegistration: NSViewRepresentable {
+  let workspace: Workspace
+
+  func makeNSView(context: Context) -> WindowRegistration.Marker {
+    let view = WindowRegistration.Marker()
+    view.attach = { [weak workspace] window in
+      if let workspace { DeskWindows.shared.registerWriter(workspace, in: window) }
+    }
+    return view
+  }
+
+  func updateNSView(_ view: WindowRegistration.Marker, context: Context) {}
+}
+
+struct ReadingPaneWindow: View {
+  let tab: DeskTab
+  @ObservedObject var navigation: AppNavigation
+  let pane: DeskPane
+  @Environment(\.dismissWindow) private var dismissWindow
+  var body: some View {
+    ReadingView(library: navigation.library, isolated: pane)
+      .environment(\.dismissPaneWindow, { dismissWindow(id: "reading-" + pane.rawValue, value: tab.id) })
+      .onAppear { navigation.library.detached.insert(pane) }
+      .onDisappear { navigation.library.detached.remove(pane) }
+      .onReceive(tab.workspace.willEnd) { dismissWindow(id: "reading-" + pane.rawValue, value: tab.id) }
+      .onChange(of: navigation.screen, initial: true) { _, screen in
+        if screen != .reading { dismissWindow(id: "reading-" + pane.rawValue, value: tab.id) }
+      }
   }
 }

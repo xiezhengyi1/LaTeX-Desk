@@ -1,0 +1,38 @@
+*{box-sizing:border-box}
+:root{--base:#e6ebf3;--paper:#fff;--ink:#202127;--dim:#606772;--rule:#c4cbd4;--hover:#0001;--bar:#f0f2f5;--brand:#1561af;color-scheme:light}
+:root.dark{--base:#303844;--paper:#151619;--ink:#e4e6ed;--dim:#b7bfca;--rule:#49515b;--hover:#fff2;--bar:#24282e;--brand:#84bfff;color-scheme:dark}
+[hidden]{display:none!important}body{font:14px "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--base);display:flex;flex-direction:column;height:100vh;margin:0;padding:0 7px;overflow:hidden}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:5px;background:none;padding:4px 8px}
+button,select{cursor:pointer;white-space:nowrap}button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled),select:hover,.active{background:var(--hover)}option,input{background:var(--paper)}
+header,footer,#pdfbar,#format,#tools,#tabs{display:flex;align-items:center;gap:3px;flex:none;white-space:nowrap}
+header{height:40px}#title,#path,#pdfname,#message{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}#title{text-align:center}
+#build,#homeOpen{color:var(--paper);background:var(--ink)}#build:hover,#homeOpen:hover{opacity:.8}
+#home,main,aside,#draft,#reader{display:flex;min-height:0;min-width:0}#home,main{flex:1}
+#home{flex-direction:column;align-items:center;justify-content:center;padding-bottom:7vh;gap:25px;background:var(--paper);border-radius:12px}
+#wordmark{font:clamp(100px,15vw,220px) Georgia,"Times New Roman",serif;letter-spacing:-.09em;background:none;transition:transform .22s;padding-right:.15em}
+#wordmark:hover{transform:translateY(-4px)}sup{font-size:.55em;vertical-align:.53em;margin-left:-.3em;margin-right:-.16em}sub{font-size:1em;vertical-align:-.21em}
+aside,#draft,#reader{flex-direction:column;border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+aside{width:clamp(170px,19vw,310px);margin-right:5px;padding:0 6px 6px;flex:none}
+strong{padding:9px}#files,#outline{overflow:auto;margin-top:5px}#files{flex:1}#outline{max-height:35%;border-top:1px solid var(--rule)}
+nav button{display:block;text-align:left;width:100%;text-overflow:ellipsis;overflow:hidden;padding:5px 8px}nav button.active{font-weight:600}
+details>summary{cursor:pointer;padding:5px}details{padding-left:8px}
+#draft,#reader{flex:1;background:var(--paper)}
+#tabs,#pdfbar{height:33px;overflow-x:auto;scrollbar-width:none;background:var(--bar);box-shadow:inset 0 -1px var(--rule)}
+#tabs button{height:100%;width:auto;flex:none;max-width:220px;border-radius:6px 6px 0 0;color:var(--dim)}
+#tabs button.active{color:var(--ink);background:var(--paper)}#tabs span{padding:2px 4px;margin-left:5px}
+#tabs span:hover{color:#ed635f}#format{min-height:28px;border-bottom:1px solid var(--rule);overflow:auto;scrollbar-width:none}
+#tools button{font:600 13px Arial}#path,#pdfname{font-size:12px;padding-left:9px;color:var(--dim)}
+#divider{width:5px;cursor:col-resize;flex:none}#divider:hover,#divider.drag{background:#3686e8}
+#canvas{flex:1;display:flex;overflow:hidden}#source,#web{flex:1;min-width:0;min-height:0}iframe{display:block;border:0;width:100%;height:100%}
+.CodeMirror{height:100%;font:15px/1.5 Consolas,monospace;color:var(--ink);background:var(--paper)}
+.CodeMirror-gutters,.CodeMirror-dialog{background:var(--bar);border-color:var(--rule);color:inherit}.CodeMirror-linenumber{color:var(--dim)}
+.CodeMirror-cursor{border-color:var(--ink)}.cm-s-default .cm-tag,.cm-s-default .cm-atom{color:#773ada}.cm-s-default .cm-comment{color:#657184}
+.dark .cm-s-default :is(.cm-tag,.cm-atom,.cm-keyword,.cm-header,.cm-bracket){color:#bd9aff}.dark .cm-s-default .cm-comment{color:#97a5b6}
+.dark .cm-s-default :is(.cm-string,.cm-link,.cm-number){color:#90c9fc}.dark .CodeMirror-selected{background:#304878}
+.invalid{background:#e6444433;color:#e44}
+#pages{flex:1;overflow:auto;text-align:center;color:var(--dim);background:var(--bar);padding:12px 0}
+.paper{position:relative;margin:0 auto 12px;background:white;box-shadow:0 1px 5px #0002}
+.paper canvas{display:block;width:100%;height:100%}footer{height:23px;color:var(--dim);font-size:12px}#message{text-align:left;padding-block:0}
+dialog{border:1px solid var(--rule);background:var(--paper);color:var(--ink);border-radius:10px;max-width:75vw;max-height:70vh}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}#dismiss{float:right}
+.busy{animation:pulse 1s infinite alternate}@keyframes pulse{to{opacity:.56}}

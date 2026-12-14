@@ -26,7 +26,7 @@ struct SourceStructure {
 
     private static let outlineMarker = try! NSRegularExpression(pattern: marker.pattern + "|" + OutlineEntry.directivePattern)
 
-    init(_ source: String, indexOutline: Bool = false) {
+    init(_ source: String, indexOutline: Bool = false, usesTeX: Bool = true) {
         let text = source as NSString
         length = text.length
 
@@ -40,6 +40,12 @@ struct SourceStructure {
             offset = end
         }
         lineStarts = starts
+        guard usesTeX else {
+            outline = []
+            folds = []
+            foldsByOffset = [:]
+            return
+        }
 
         struct Opening {
             let id: SourceFold.ID
@@ -183,7 +189,8 @@ struct SourceStructure {
         return end
     }
 
-    static func argumentRange(in text: NSString, after command: Int, limit: Int) -> NSRange? {
+    static func argumentRange(in text: NSString, after command: Int, limit: Int,
+                              literalPercent: Bool = false) -> NSRange? {
         func skipSpaceAndComments(_ start: Int) -> Int {
             var offset = start
             while offset < limit {
@@ -196,7 +203,7 @@ struct SourceStructure {
             return offset
         }
 
-        func groupEnd(_ start: Int) -> Int? {
+        func groupEnd(_ start: Int, comments: Bool = true) -> Int? {
             var closing: [UInt16] = [text.character(at: start) == 91 ? 93 : 125]
             var index = start + 1
             while index < limit {
@@ -204,7 +211,7 @@ struct SourceStructure {
                 index += 1
                 switch char {
                 case 92: index += 1
-                case 37: index = NSMaxRange(text.lineRange(for: NSRange(location: index - 1, length: 0)))
+                case 37 where comments: index = NSMaxRange(text.lineRange(for: NSRange(location: index - 1, length: 0)))
                 case 123: closing.append(125)
                 default:
                     if char == closing.last {
@@ -222,7 +229,7 @@ struct SourceStructure {
             start = skipSpaceAndComments(end)
         }
         guard start < limit, text.character(at: start) == 123 else { return nil }
-        guard let end = groupEnd(start) else { return nil }
+        guard let end = groupEnd(start, comments: !literalPercent) else { return nil }
         return NSRange(location: start + 1, length: end - start - 2)
     }
 }

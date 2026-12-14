@@ -4,15 +4,47 @@ import SwiftUI
 
 @MainActor
 final class DeskDelegate: NSObject, NSApplicationDelegate {
-  let navigation = AppNavigation()
-  let workspace = Workspace()
+  var allWorkspaces: [Workspace] { DeskWindows.shared.windows.flatMap { $0.tabs.map(\.workspace) } }
   let preferences = EditorPreferences()
 
   private var formatKeys: Any?
   func applicationWillFinishLaunching(_ notification: Notification) {
     formatKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+      if let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+         let files = window.firstResponder as? ProjectFileTable, files.handleShortcut(event) { return nil }
+      let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      if flags == .command, event.charactersIgnoringModifiers == "\r",
+         let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+         MarkdownWebView.focused(in: window)?.finishFormula() == true { return nil }
+      if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "s",
+         let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+         let workspace = DeskWindows.shared.writingWorkspace(for: window), workspace.folder != nil {
+        if !event.isARepeat { workspace.saveFromKeyboard() }
+        return nil
+      }
+      if event.charactersIgnoringModifiers?.lowercased() == "z", flags == .command || flags == [.command, .shift],
+         let model = DeskWindows.shared.active, let window = event.window, window === model.nativeWindow,
+         window.attachedSheet == nil, model.current.navigation.screen == .reading,
+         (window.firstResponder as? NSTextView)?.isEditable != true {
+        let history = model.current.navigation.library.pdfUndo
+        if flags.contains(.shift), history.canRedo { history.redo(); return nil }
+        if !flags.contains(.shift), history.canUndo { history.undo(); return nil }
+      }
+      if let model = DeskWindows.shared.active, model.nativeWindow === event.window, model.tabs.count > 1,
+         event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+         event.charactersIgnoringModifiers?.lowercased() == "w" {
+        model.close(model.current)
+        return nil
+      }
+      if let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+         let shortcut = MarkdownShortcut.match(event) {
+        if MarkdownWebView.focused(in: window)?.runShortcut?(shortcut) == true { return nil }
+        if let mode = MarkdownMode(rawValue: shortcut.id),
+           (window.firstResponder as? MarkdownModeResponder)?.selectMarkdownMode(mode) == true { return nil }
+      }
       guard
         let editor = (event.window ?? NSApp.keyWindow)?.firstResponder as? TeXFormattingResponder,
+        (editor as? NSObject)?.responds(to: #selector(TeXFormattingResponder.applyTeXFormat(_:))) == true,
         let action = TeXFormat.shortcut(for: event)
       else { return event }
       editor.applyTeXFormat(action.rawValue as NSString)
@@ -21,16 +53,16 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    workspace.setPreviewWindowVisible(false)
-    return true
+    true
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard workspace.confirmClose() else { return .terminateCancel }
-    guard workspace.building else { return .terminateNow }
-    workspace.stopBuild()
+    guard allWorkspaces.allSatisfy({ $0.confirmClose() }) else { return .terminateCancel }
+    let building = allWorkspaces.filter(\.building)
+    guard !building.isEmpty else { return .terminateNow }
+    building.forEach { $0.stopBuild() }
     Task {
-      while workspace.building { try? await Task.sleep(for: .milliseconds(80)) }
+      while building.contains(where: \.building) { try? await Task.sleep(for: .milliseconds(80)) }
       sender.reply(toApplicationShouldTerminate: true)
     }
     return .terminateLater
@@ -38,7 +70,8 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     if let formatKeys { NSEvent.removeMonitor(formatKeys) }
-    workspace.cleanup()
+    LocalTranslation.shared.shutdown()
+    allWorkspaces.forEach { $0.cleanup() }
   }
 }
 
@@ -46,12 +79,8 @@ struct LaTeXDesk: App {
   @NSApplicationDelegateAdaptor(DeskDelegate.self) private var delegate
 
   var body: some Scene {
-    Window("LaTeX Desk", id: "workspace") {
-      ApplicationShell(
-        navigation: delegate.navigation, workspace: delegate.workspace,
-        preferences: delegate.preferences
-      )
-      .onOpenURL { delegate.workspace.open($0) }
+    WindowGroup("LaTeX Desk", id: "workspace") {
+      WorkspaceTabs(preferences: delegate.preferences)
     }
     .defaultSize(width: 1220, height: 790)
     .windowToolbarStyle(.unifiedCompact(showsTitle: false))
@@ -66,7 +95,7 @@ struct LaTeXDesk: App {
           }.keyboardShortcut(action.key, modifiers: action.modifiers)
         }
       }
-      FileModeCommands(navigation: delegate.navigation, workspace: delegate.workspace)
+      WindowFileCommands()
       CommandGroup(after: .textEditing) {
         Button("翻译选中文字") {
           if !NSApp.sendAction(
@@ -78,52 +107,104 @@ struct LaTeXDesk: App {
       }
 
     }
-    Window("源码", id: "source") {
-      WritingPaneWindow(
-        pane: .source, navigation: delegate.navigation, workspace: delegate.workspace,
-        preferences: delegate.preferences)
+    detached(.source)
+    detached(.pdf)
+    detached(.translation)
+    detachedReader(.pdf)
+    detachedReader(.navigation)
+    detachedReader(.translation)
+    Settings { DeskSettings(preferences: delegate.preferences) }
+  }
+  private func detachedReader(_ pane: DeskPane) -> some Scene {
+    WindowGroup(pane.title, id: "reading-" + pane.rawValue, for: UUID.self) { $id in
+      if let tab = DeskWindows.shared.tab(id) {
+        ReadingPaneWindow(tab: tab, navigation: tab.navigation, pane: pane)
+          .environment(\.interfaceScale, delegate.preferences.interfaceScale)
+      }
+    }.defaultSize(width: pane == .pdf ? 720 : 360, height: 640)
+  }
+  private func detached(_ pane: DeskPane) -> some Scene {
+    WindowGroup(pane.title, id: pane.rawValue, for: UUID.self) { $id in
+      if let tab = DeskWindows.shared.tab(id) {
+        WritingPaneWindow(pane: pane, navigation: tab.navigation, workspace: tab.workspace, preferences: delegate.preferences)
+      }
     }
-    Window("PDF 预览", id: "pdf") {
-      WritingPaneWindow(
-        pane: .pdf, navigation: delegate.navigation, workspace: delegate.workspace,
-        preferences: delegate.preferences)
+  }
+
+}
+
+struct WindowFileCommands: Commands {
+  @ObservedObject var windows = DeskWindows.shared
+  @Environment(\.openWindow) private var openWindow
+  var body: some Commands {
+    CommandGroup(replacing: .newItem) {
+      Button("新建窗口") { openWindow(id: "workspace") }.keyboardShortcut("n")
+      if let model = windows.active { ActiveWindowCommands(model: model) }
     }
-    Window("翻译", id: "translation") {
-      WritingPaneWindow(
-        pane: .translation, navigation: delegate.navigation, workspace: delegate.workspace,
-        preferences: delegate.preferences)
+    CommandGroup(replacing: .saveItem) {
+      if let model = windows.active { SaveTabCommands(model: model) }
     }
   }
 }
-
-struct FileModeCommands: Commands {
+private struct ActiveWindowCommands: View {
+  @ObservedObject var model: DeskWindow
+  @FocusedValue(\.projectFileFilter) private var filterProjectFiles
+  var body: some View {
+    Button("新建标签页") { model.add(.home) }.keyboardShortcut("t", modifiers: [.option, .command])
+    Button("关闭标签页") { model.close(model.current) }.keyboardShortcut("w", modifiers: [.option, .command])
+      .disabled(model.current === model.libraryTab)
+    OpenFileCommands(navigation: model.current.navigation, workspace: model.current.workspace, importPDFs: model.importReadingPDFs)
+    if let filterProjectFiles {
+      Button("筛选项目文件", action: filterProjectFiles).keyboardShortcut("f", modifiers: [.command, .shift])
+    }
+  }
+}
+private struct SaveTabCommands: View {
+  @ObservedObject var model: DeskWindow
+  var body: some View { SaveFileCommands(navigation: model.current.navigation, workspace: model.current.workspace) }
+}
+struct OpenFileCommands: View {
   @ObservedObject var navigation: AppNavigation
   @ObservedObject var workspace: Workspace
-  var body: some Commands {
-    CommandGroup(replacing: .newItem) {
+  let importPDFs: () -> Void
+  var body: some View {
+    Group {
       Button(navigation.screen == .reading ? "导入 PDF…" : "打开项目文件夹…") {
         if navigation.screen == .reading {
-          navigation.library.choose()
+          importPDFs()
         } else {
           workspace.showOpen(.folder)
         }
       }.keyboardShortcut("o", modifiers: .command)
       if navigation.screen != .reading {
-        Button("打开 .tex 文件…") { workspace.showOpen(.source) }.keyboardShortcut(
+        Button("打开 TeX 或 Markdown 文件…") { workspace.showOpen(.source) }.keyboardShortcut(
           "o", modifiers: [.command, .option])
       }
     }
-    CommandGroup(replacing: .saveItem) {
+  }
+}
+struct SaveFileCommands: View {
+  @ObservedObject var navigation: AppNavigation
+  @ObservedObject var workspace: Workspace
+  var body: some View {
+    Group {
       if navigation.screen == .writing {
-        Button("保存并编译") { workspace.saveAndCompile() }.keyboardShortcut("s", modifiers: .command)
+        Button(workspace.editingMarkdown ? "保存" : "保存并编译") { workspace.saveFromKeyboard() }
+          .keyboardShortcut("s", modifiers: .command)
       }
-      Button("导出 PDF…") {
+      Button(workspace.editingMarkdown && navigation.screen == .writing ? "导出 Markdown 为 PDF…" : "导出 PDF…") {
         if navigation.screen == .reading {
           navigation.library.export()
+        } else if workspace.editingMarkdown {
+          workspace.exportMarkdown(.pdf)
         } else {
           workspace.exportPDF()
         }
-      }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(navigation.screen == .home)
+      }.keyboardShortcut("e", modifiers: [.command, .shift])
+        .disabled(navigation.screen == .home || (navigation.screen == .reading && navigation.library.document == nil))
+      if navigation.screen == .writing, workspace.editingMarkdown {
+        Button("导出 Markdown 为 Word…") { workspace.exportMarkdown(.word) }
+      }
     }
   }
 }

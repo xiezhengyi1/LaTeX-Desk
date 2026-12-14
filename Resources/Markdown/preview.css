@@ -1,0 +1,361 @@
+:root {
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #26282d;
+  --well: #f4f6f8;
+  --line: #cfd7e0;
+  --quiet: #525966;
+  --link: #145cb3;
+  --hover: #ebeff3;
+  --selected: #d5e7fe;
+  --desk-font-size: 15px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --paper: #141518;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #141518;
+  --ink: #e7e9ed;
+  --well: #292b30;
+  --line: #4b505a;
+  --quiet: #aeb7c2;
+  --link: #8dc1ff;
+  --hover: #30333a;
+  --selected: #344d6c;
+}
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+}
+#document .milkdown {
+  --crepe-color-background: var(--paper);
+  --crepe-color-on-background: var(--ink);
+  --crepe-color-surface: var(--well);
+  --crepe-color-surface-low: var(--paper);
+  --crepe-color-on-surface: var(--ink);
+  --crepe-color-on-surface-variant: var(--quiet);
+  --crepe-color-outline: var(--line);
+  --crepe-color-primary: var(--link);
+  --crepe-color-secondary: var(--selected);
+  --crepe-color-on-secondary: var(--ink);
+  --crepe-color-inverse: var(--ink);
+  --crepe-color-on-inverse: var(--paper);
+  --crepe-color-inline-code: var(--link);
+  --crepe-color-error: #d24a4a;
+  --crepe-color-hover: var(--hover);
+  --crepe-color-selected: var(--selected);
+  --crepe-color-inline-area: var(--well);
+  --crepe-font-default: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --crepe-font-title: var(--crepe-font-default);
+  --crepe-font-code: ui-monospace, Menlo, monospace;
+  --crepe-base-font-size: var(--desk-font-size);
+  --crepe-shadow-1: 0 1px 8px #0002;
+  --crepe-shadow-2: 0 3px 16px #0003;
+}
+#document .milkdown .ProseMirror {
+  box-sizing: border-box;
+  width: min(var(--desk-md-width, 890px), calc(100% - var(--desk-source-inset, 0px)));
+  min-height: calc(100vh - var(--tool-height));
+  margin-left: max(var(--desk-source-inset, 0px), calc((100% + var(--desk-source-inset, 0px) - var(--desk-md-width, 890px)) / 2));
+  padding: 26px clamp(18px, calc((100vw - var(--desk-source-inset, 0px)) * .06), 54px) 52px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+/* ProseMirror inserts the caret before the first block while the selection is collapsed. */
+#document .milkdown .ProseMirror > :nth-child(1 of :not(.prosemirror-virtual-cursor, .ProseMirror-widget)) {
+  margin-top: 0;
+}
+#document .milkdown .ProseMirror h2 {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: .32em;
+}
+#document .milkdown .ProseMirror a { color: var(--link); text-underline-offset: .15em; }
+#document .milkdown .ProseMirror u { text-underline-offset: .15em; }
+#document .milkdown .ProseMirror mark { background: #ffe18a; color: #292419; border-radius: 2px; }
+:root[data-theme="dark"] #document .milkdown .ProseMirror mark { background: #775a23; color: #fff4d2; }
+#document .milkdown .ProseMirror ::selection { background: var(--selected); }
+#document .milkdown .milkdown-top-bar {
+  z-index: 75;
+}
+#document .milkdown .top-bar-inner {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#document[data-mode="source"] .milkdown > :not(.milkdown-top-bar),
+#document[data-mode="source"] .top-bar-inner { display: none; }
+#document .milkdown .top-bar-inner { gap: var(--tool-gap); }
+#document .milkdown .milkdown-top-bar .top-bar-item { width: var(--tool-control); }
+#document .milkdown .milkdown-top-bar .top-bar-item:hover { background: transparent; }
+#document .milkdown .desk-editor-toolbar .desk-markdown-modes [aria-pressed="true"],
+#document .milkdown .desk-editor-toolbar .top-bar-heading-button[data-heading="true"] { font-weight: 700; }
+#document .milkdown .milkdown-top-bar .top-bar-heading-selector { padding: 0; }
+#document .milkdown .milkdown-top-bar .top-bar-heading-label { min-width: 0; font: inherit; color: inherit; }
+#document .milkdown .milkdown-top-bar .top-bar-chevron { width: var(--tool-glyph); height: var(--tool-glyph); }
+#document .milkdown .milkdown-top-bar .top-bar-chevron svg { fill: none; stroke: currentColor; }
+#document .milkdown .milkdown-top-bar .top-bar-heading-dropdown {
+  position: fixed;
+  top: var(--tool-height);
+  left: calc(var(--tool-inset) * 6 + 6em);
+}
+#document .milkdown .top-bar-heading-option { justify-content: space-between; gap: 20px; }
+#document .milkdown .top-bar-heading-option.active { color: var(--tool-ink); font-weight: 700; }
+#document .milkdown .top-bar-heading-option[data-chord]::after { content: attr(data-chord); opacity: .72; }
+#document .milkdown .milkdown-toolbar .toolbar-item svg { color: var(--ink); fill: currentColor; }
+#document .milkdown:has(.desk-table-toolbar) .milkdown-toolbar { display: none; }
+/* Crepe also uses its outline color for icons. Keep those icons distinct from borders. */
+#document .milkdown :is(
+  .milkdown-link-preview :is(.link-icon, .button),
+  .milkdown-link-edit .button,
+  .milkdown-block-handle .operation-item,
+  .milkdown-slash-menu .menu-group li,
+  .milkdown-table-block .handle,
+  .milkdown-list-item-block .label-wrapper,
+  .milkdown-image-inline .image-icon,
+  .milkdown-image-block .image-edit .image-icon,
+  .milkdown-code-block .expand-icon
+) svg {
+  --crepe-color-outline: var(--ink);
+  color: var(--ink);
+}
+#document .milkdown :is(
+  .milkdown-code-block :is(.language-button, .tools-button-group, .preview-toggle-button)
+) {
+  --crepe-color-on-surface-variant: var(--ink);
+  color: var(--ink);
+}
+#document .milkdown .milkdown-image-block .image-wrapper .operation-item svg {
+  fill: currentColor;
+}
+#document .milkdown .milkdown-image-block .image-wrapper .operation-item { opacity: 1; }
+#document .milkdown .milkdown-image-block .image-wrapper .image-resize-handle { background: var(--ink); }
+#document .milkdown :is(.top-bar-item, .toolbar-item).active svg path {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+}
+#document .milkdown .cm-editor { background: var(--well); color: var(--ink); }
+#document .milkdown .desk-math { background: transparent; }
+#document .milkdown .desk-math-inline { position: relative; display: inline-block; max-width: 100%; vertical-align: baseline; }
+#document .milkdown .desk-math-block { margin: 1em 0; }
+#document .milkdown .desk-math-preview { cursor: text; }
+#document .milkdown .desk-math-block > .desk-math-preview {
+  display: block;
+  padding: .4em 0;
+  text-align: center;
+  overflow-x: auto;
+}
+#document .milkdown .desk-math-block .katex-display { margin: 0; }
+#document .milkdown .desk-math-source {
+  color: var(--ink);
+  font: .92em/1.55 var(--crepe-font-code);
+}
+#document .milkdown .desk-math-inline .desk-math-source {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  border-bottom: 1px solid var(--link);
+}
+#document .milkdown .desk-math-inline.desk-math-editing .desk-math-preview {
+  position: absolute;
+  z-index: 8;
+  inset: calc(100% + 5px) auto auto 0;
+  max-width: min(350px, 70vw);
+  width: max-content;
+  overflow-x: auto;
+  padding: .34em .65em;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+#document .milkdown .desk-math-block .desk-math-source {
+  position: relative;
+  display: grid;
+  padding: .35em .65em;
+  border-left: 2px solid var(--line);
+}
+#document .milkdown .desk-math-delimiter { color: var(--quiet); }
+#document .milkdown .desk-math-field { display: inline-grid; min-width: 1.3ch; }
+#document .milkdown .desk-math-field > * {
+  box-sizing: border-box;
+  grid-area: 1 / 1;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0 .12em;
+  border: 0;
+  font: inherit;
+}
+#document .milkdown .desk-math-mirror { visibility: hidden; white-space: pre; width: auto; }
+#document .milkdown .desk-math-block .desk-math-mirror { white-space: pre-wrap; overflow-wrap: anywhere; }
+#document .milkdown .desk-math-input {
+  background: transparent;
+  color: var(--ink);
+  resize: none;
+  outline: none;
+}
+#document .milkdown .desk-math-done {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: .2em .5em;
+  color: var(--ink);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+#document .milkdown .desk-math-done:hover { background: var(--hover); }
+#document .milkdown .desk-math-invalid { color: var(--crepe-color-error); font-family: var(--crepe-font-code); }
+#document .milkdown .ProseMirror :is(h1,h2,h3,h4,h5,h6) { scroll-margin-top: calc(var(--tool-height) + 14px); }
+#document .milkdown .milkdown-table-block { position: relative; margin-top: 38px; }
+#document .milkdown .milkdown-table-block table.children {
+  width: min(100%, var(--desk-table-width, 100%));
+  max-width: 100%;
+}
+#document .milkdown .milkdown-table-block table.children :is(td, th) { overflow-wrap: anywhere; }
+#document .milkdown .milkdown-table-block .selectedCell { background-color: var(--selected); }
+#document .milkdown .milkdown-table-block .selectedCell::after { background-color: transparent; }
+#document .milkdown .milkdown-table-block[data-desk-resize="column"] :is(table.children *, .desk-table-size) { cursor: col-resize; }
+#document .milkdown .milkdown-table-block[data-desk-resize="row"] :is(table.children *, .desk-table-size) { cursor: row-resize; }
+#document .milkdown .milkdown-table-block[data-desk-resize="both"] table.children * { cursor: nwse-resize; }
+#document .milkdown .desk-table-size {
+  position: absolute;
+  left: min(100%, var(--desk-table-width, 100%));
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  transform: translateX(-50%);
+  cursor: nwse-resize;
+  z-index: 51;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  opacity: 0;
+}
+#document .milkdown .desk-table-size::after {
+  content: "";
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: 3px auto 0;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+}
+#document .milkdown .milkdown-table-block:hover .desk-table-size,
+#document .milkdown .desk-table-size:focus-visible { opacity: 1; }
+
+#document .milkdown .desk-table-toolbar {
+  position: absolute;
+  inset: -35px auto auto 0;
+  width: min(100%, var(--desk-table-width, 100%));
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  color: var(--ink);
+  z-index: 54;
+  pointer-events: none;
+}
+#document .milkdown .desk-table-toolbar button {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#document .milkdown .desk-table-toolbar button:last-child { margin-left: auto; }
+#document .milkdown .desk-table-toolbar button:hover { background: var(--hover); }
+#document .milkdown .desk-table-toolbar button svg { width: 15px; height: 15px; }
+#document .milkdown .desk-table-toolbar button[aria-pressed="true"] svg { stroke-width: 1.9; }
+.desk-table-grid, .desk-table-dialog {
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 3px 18px #0003;
+  font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.desk-table-grid {
+  position: fixed;
+  z-index: 100;
+  padding: 8px;
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+}
+.desk-table-grid-cells { display: grid; grid-template-columns: repeat(8, 15px); gap: 2px; }
+.desk-table-grid-cells button {
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0;
+  background: var(--paper);
+}
+.desk-table-grid-cells button.included { background: var(--selected); border-color: var(--link); }
+.desk-table-grid-cells button:not(:disabled) { cursor: pointer; }
+.desk-table-grid output { display: block; margin: 6px 0; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.desk-table-grid > button, .desk-table-actions button {
+  color: inherit;
+  background: var(--well);
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.desk-table-dialog { width: min(350px, 94vw); padding: 14px; }
+.desk-table-dialog::backdrop { background: #0004; }
+.desk-table-dialog form { display: grid; gap: 14px; }
+.desk-table-fields { display: flex; gap: 10px; }
+.desk-table-fields label { display: flex; flex: 1 1 50%; min-width: 0; align-items: center; gap: 6px; }
+.desk-table-fields input {
+  min-width: 0;
+  width: 100%;
+  border-radius: 5px;
+  padding: 5px;
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.desk-table-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.desk-table-actions button[type="submit"] { background: var(--ink); color: var(--paper); }
+
+body.desk-markdown-export {
+  margin: 0;
+  background: #fff;
+  color: #222;
+  font: 12px/1.55 "Times New Roman", "PingFang SC", serif;
+  overflow-wrap: anywhere;
+}
+.desk-markdown-export > main { display: flow-root; }
+.desk-markdown-export > main > :first-child { margin-top: 0; }
+.desk-markdown-export :is(h1,h2,h3,h4,h5,h6) { margin: 15px 0 7px; line-height: 1.24; }
+.desk-markdown-export h1 { font-size: 21px; }
+.desk-markdown-export h2 { font-size: 17px; }
+.desk-markdown-export h3 { font-size: 15px; }
+.desk-markdown-export :is(p,ul,ol,pre,blockquote,table) { margin: 0 0 9px; }
+.desk-markdown-export li p { margin-bottom: 3px; }
+.desk-markdown-export a { color: #174675; }
+.desk-markdown-export table { border-collapse: collapse; width: 100%; }
+.desk-markdown-export :is(th,td) { border: 1px solid #d4d4d4; padding: 4px 8px; vertical-align: top; }
+.desk-markdown-export th { background: #f1f1f1; }
+.desk-markdown-export img { max-width: 100%; max-height: 650px; height: auto; object-fit: contain; vertical-align: middle; }
+.desk-markdown-export blockquote { padding: 0 10px; border-left: 2px solid #aaa; }
+.desk-markdown-export pre { white-space: pre-wrap; padding: 6px 8px; background: #f5f5f5; }
+.desk-markdown-export code { font: .92em Menlo, monospace; }
+.desk-markdown-export input[type="checkbox"] { margin: 0 4px 0 0; vertical-align: middle; }

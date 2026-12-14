@@ -1,10 +1,11 @@
 import SwiftUI
 
 enum DeskPane: String, Codable, CaseIterable, Identifiable {
-    case source, pdf, translation
+    case source, pdf, translation, navigation
+    static let writing: [DeskPane] = [.source, .pdf, .translation]
     var id: String { rawValue }
     var title: String {
-        switch self { case .source: "源码"; case .pdf: "PDF"; case .translation: "翻译" }
+        switch self { case .source: "源码"; case .pdf: "PDF"; case .translation: "翻译"; case .navigation: "导航" }
     }
 }
 
@@ -28,6 +29,9 @@ indirect enum DockTree: Codable, Equatable {
 
     static let initial = DockTree.split(UUID(), true, 0.52,
         .split(UUID(), false, 0.66, .panel(.source), .panel(.translation)), .panel(.pdf))
+
+    static let reading = DockTree.split(UUID(), true, 0.72, .panel(.pdf),
+        .split(UUID(), false, 0.58, .panel(.navigation), .panel(.translation)))
 
     var panes: [DeskPane] {
         switch self {
@@ -93,13 +97,11 @@ struct DockGeometry {
         let horizontal: Bool
         let frame: CGRect
         let limits: ClosedRange<CGFloat>
-        func fraction(at location: CGPoint) -> CGFloat {
-            let delta = horizontal ? location.x - box.minX : location.y - box.minY
-            let available = max(1, (horizontal ? box.width : box.height) - DockGeometry.gap)
-            return min(limits.upperBound, max(limits.lowerBound, (delta - DockGeometry.gap / 2) / available))
-        }
+        var position: CGFloat { horizontal ? frame.minX - box.minX : frame.minY - box.minY }
+        var available: CGFloat { horizontal ? box.width - frame.width : box.height - frame.height }
+        var range: ClosedRange<CGFloat> { (limits.lowerBound * available)...(limits.upperBound * available) }
     }
-    static let gap: CGFloat = 6
+    static let gap = PaneDivider.thickness
     var leaves: [DeskPane: CGRect] = [:]
     var dividers: [DividerBox] = []
     let bounds: CGRect
@@ -144,22 +146,70 @@ struct DockGeometry {
 
 @MainActor
 final class PaneSettings: ObservableObject {
-    private static let key = "workspace.dock.tree"
+    private let key: String
+    let initial: DockTree
+    let available: [DeskPane]
+    let reading: Bool
     @Published var tree: DockTree {
-        didSet { if let data = try? JSONEncoder().encode(tree) { UserDefaults.standard.set(data, forKey: Self.key) } }
+        didSet { if let data = try? JSONEncoder().encode(tree) { UserDefaults.standard.set(data, forKey: key) } }
     }
     var order: [DeskPane] { tree.panes }
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode(DockTree.self, from: data), saved.valid { tree = saved }
-        else { tree = .initial }
+    init(reading: Bool = false) {
+        self.reading = reading
+        key = reading ? "reader.dock.tree" : "workspace.dock.tree"
+        initial = reading ? .reading : .initial
+        available = reading ? [.pdf, .navigation, .translation] : DeskPane.writing
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode(DockTree.self, from: data), saved.valid, Set(saved.panes).isSubset(of: available) { tree = saved }
+        else { tree = initial }
     }
     func show(_ pane: DeskPane) {
-        if !order.contains(pane) { tree = tree.placing(pane, at: DockTarget(pane: nil, side: .right)) }
+        if available.contains(pane), !order.contains(pane) { tree = tree.placing(pane, at: DockTarget(pane: nil, side: .right)) }
+    }
+    func hide(_ pane: DeskPane) {
+        if order.contains(pane), let rest = tree.without(pane) { tree = rest }
     }
     func toggle(_ pane: DeskPane) {
-        if order.contains(pane) { if let rest = tree.without(pane) { tree = rest } }
+        if order.contains(pane) { hide(pane) }
         else { show(pane) }
+    }
+}
+
+private struct DockSettingsKey: EnvironmentKey {
+    static let defaultValue: PaneSettings? = nil
+}
+private struct DismissPaneWindowKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+private extension EnvironmentValues {
+    var dockSettings: PaneSettings? {
+        get { self[DockSettingsKey.self] }
+        set { self[DockSettingsKey.self] = newValue }
+    }
+}
+extension EnvironmentValues {
+    var dismissPaneWindow: (() -> Void)? {
+        get { self[DismissPaneWindowKey.self] }
+        set { self[DismissPaneWindowKey.self] = newValue }
+    }
+}
+
+struct PaneHeaderMenu: ViewModifier {
+    let pane: DeskPane
+    @Environment(\.dockSettings) private var settings
+    @Environment(\.dismissPaneWindow) private var dismissWindow
+
+    func body(content: Content) -> some View {
+        if let dismissWindow {
+            content.contentShape(Rectangle()).contextMenu {
+                Button("隐藏面板", systemImage: "eye.slash", action: dismissWindow)
+            }
+        } else if let settings {
+            content.contentShape(Rectangle()).contextMenu {
+                Button("隐藏面板", systemImage: "eye.slash") { settings.hide(pane) }
+                    .disabled(settings.order.count < 2)
+            }
+        } else { content }
     }
 }
 
@@ -263,11 +313,12 @@ final class DockHandle: NSView {
 
 struct DockGrip: View {
     let pane: DeskPane
+    var height: CGFloat = 32
     @Environment(\.dockDrag) private var drag
     @Environment(\.dockCoordinates) private var coordinates
     var body: some View {
         if let drag, let coordinates {
-            NativeGrip(pane: pane, coordinates: coordinates, drag: drag).frame(width: 20, height: 32)
+            NativeGrip(pane: pane, coordinates: coordinates, drag: drag).frame(width: 20, height: height)
         }
     }
 }
@@ -294,21 +345,19 @@ struct PaneLayout<Content: View>: View {
                             } else {
                                 moving = movingPane; hover = target
                             }
-                        }).frame(width: rect.width, height: rect.height).clipped()
+                        }).environment(\.dockSettings, settings)
+                            .frame(width: rect.width, height: rect.height).clipped()
                             .position(x: rect.midX, y: rect.midY)
                     }
                 }
                 ForEach(layout.dividers) { divider in
-                    Rectangle().fill(Color(nsColor: .windowBackgroundColor))
-                        .overlay { Rectangle().fill(.separator).frame(width: divider.horizontal ? 1 : nil, height: divider.horizontal ? nil : 1) }
-                        .frame(width: divider.frame.width, height: divider.frame.height)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("desk-docking"))
-                            .onChanged { value in settings.tree = settings.tree.resizing(divider.id, fraction: divider.fraction(at: value.location)) })
-                        .onHover { over in
-                            if over { (divider.horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set() }
-                            else { NSCursor.arrow.set() }
-                        }.position(x: divider.frame.midX, y: divider.frame.midY)
+                    PaneDivider(axis: divider.horizontal ? .horizontal : .vertical, position: divider.position,
+                                range: divider.range, label: divider.horizontal ? "调整分栏宽度" : "调整分栏高度") { position in
+                        guard divider.available > 0 else { return }
+                        settings.tree = settings.tree.resizing(divider.id, fraction: position / divider.available)
+                    }
+                    .frame(width: divider.frame.width, height: divider.frame.height)
+                    .position(x: divider.frame.midX, y: divider.frame.midY)
                 }
                 if let moving, let hover,
                    let rect = DockGeometry(settings.tree.placing(moving, at: hover), size: geo.size).leaves[moving] {
@@ -326,13 +375,18 @@ struct PaneLayout<Content: View>: View {
 
 struct LayoutMenu: View {
     @ObservedObject var settings: PaneSettings
+    let owner: UUID
     @Environment(\.openWindow) var openWindow
     var body: some View {
         Menu {
-            ForEach(DeskPane.allCases) { pane in
-                Button { settings.toggle(pane) } label: {
-                    Label(pane.title, systemImage: settings.order.contains(pane) ? "checkmark.square" : "square")
-                }.disabled(settings.order == [pane])
+            ForEach(settings.available) { pane in
+                Toggle(pane.title, isOn: Binding(
+                    get: { settings.order.contains(pane) },
+                    set: { visible in
+                        if visible { settings.show(pane) }
+                        else { settings.hide(pane) }
+                    }
+                )).disabled(settings.order == [pane])
             }
             Divider()
             Menu("移动面板") {
@@ -349,9 +403,9 @@ struct LayoutMenu: View {
                 }
             }
             Menu("在独立窗口打开") {
-                ForEach(DeskPane.allCases) { pane in Button(pane.title) { openWindow(id: pane.rawValue) } }
+                ForEach(settings.available) { pane in Button(pane.title) { openWindow(id: settings.reading ? "reading-" + pane.rawValue : pane.rawValue, value: owner) } }
             }
-            Button("恢复初始布局") { settings.tree = .initial }
+            Button("恢复初始布局") { settings.tree = settings.initial }
         } label: { Image(systemName: "rectangle.split.3x1") }
         .help("面板布局与独立窗口").accessibilityLabel("面板布局")
     }

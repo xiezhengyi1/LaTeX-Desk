@@ -1,0 +1,20 @@
+{
+  "name": "latex-desk",
+  "productName": "LaTeX Desk",
+  "version": "0.5.59",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-ui": "node build.cjs",
+    "start": "npm run prepare-ui && electron .",
+    "smoke": "npm run prepare-ui && electron . --smoke",
+    "package": "node build.cjs --package"
+  },
+  "dependencies": {
+    "codemirror": "5.65.21",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}

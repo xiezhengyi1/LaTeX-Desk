@@ -1,0 +1,39 @@
+{
+  "styles": [
+    {"id":"heading-0","label":"正文","key":"0","option":true},
+    {"id":"heading-1","label":"标题 1","key":"1"},
+    {"id":"heading-2","label":"标题 2","key":"2"},
+    {"id":"heading-3","label":"标题 3","key":"3"},
+    {"id":"heading-4","label":"标题 4","key":"4"},
+    {"id":"heading-5","label":"标题 5","key":"5"},
+    {"id":"heading-6","label":"标题 6","key":"6"}
+  ],
+  "formats": [
+    {"id":"bold","label":"加粗","key":"b"},
+    {"id":"italic","label":"斜体","key":"i"},
+    {"id":"strikethrough","label":"删除线","key":"x","shift":true},
+    {"id":"code","label":"行内代码","key":"k","control":true},
+    {"id":"math-inline","label":"行内公式","key":"m","control":true},
+    {"id":"math","label":"公式块","key":"b","option":true},
+    {"id":"bullet-list","label":"无序列表","key":"u","shift":true},
+    {"id":"ordered-list","label":"有序列表","key":"o","shift":true},
+    {"id":"task-list","label":"任务列表","key":"l","shift":true},
+    {"id":"link","label":"插入链接","key":"k"},
+    {"id":"image","label":"插入图片","key":"i","option":true},
+    {"id":"table","label":"插入表格","key":"t","control":true},
+    {"id":"code-block","label":"代码块","key":"c","control":true},
+    {"id":"quote","label":"引用块","key":"j","control":true},
+    {"id":"hr","label":"分隔线","key":"-","control":true}
+  ],
+  "context": [
+    {"id":"underline","label":"下划线","key":"u"},
+    {"id":"highlight","label":"高亮","key":"h","shift":true},
+    {"id":"clear-format","label":"清除样式","key":"\\"}
+  ],
+  "modes": [
+    {"id":"rich","label":"富文本","key":"7","option":true},
+    {"id":"source","label":"源码","key":"8","option":true},
+    {"id":"split","label":"并排","key":"9","option":true}
+  ],
+  "aliases": [{"id":"math","key":"d","control":true}]
+}

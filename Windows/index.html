@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>LaTeX Desk</title>
+<link rel="stylesheet" href="cm/codemirror.css"><link rel="stylesheet" href="cm/dialog.css">
+<link rel="stylesheet" href="pdf/pdf_viewer.css"><link rel="stylesheet" href="desk.css">
+<script defer src="cm/codemirror.js"></script><script defer src="cm/stex.js"></script>
+<script defer src="cm/markdown.js"></script><script defer src="cm/dialog.js"></script>
+<script defer src="cm/searchcursor.js"></script><script defer src="cm/search.js"></script>
+<script type="module" src="renderer.js"></script>
+</head>
+<body>
+<header>
+ <button id="sidebar" title="显示或隐藏项目文件">☰</button>
+ <button id="folder" title="打开项目 (Ctrl+O)">打开项目</button><button id="file" title="打开文件 (Ctrl+Shift+O)">打开文件</button>
+ <select id="new" aria-label="新建"><option value="">＋ 新建</option><option value="tex">TeX 文稿</option><option value="svg">SVG 插图</option><option value="md">Markdown</option></select>
+ <b id="title">LaTeX Desk</b>
+ <button id="save" title="保存并编译 (Ctrl+S)">保存</button>
+ <button id="build" title="编译或停止 (Ctrl+Enter)">▶ 编译</button>
+ <button id="view" title="显示或隐藏 PDF">PDF</button>
+ <button id="theme" title="切换深色或浅色">◐</button>
+</header>
+<section id="home">
+ <button id="wordmark" aria-label="打开项目">L<sup>A</sup>T<sub>E</sub>X</button>
+ <div><button id="homeOpen">打开项目　Ctrl+O</button> <button id="homeFile">打开文件</button> <button id="homeNew">新建文稿</button></div>
+</section>
+<main hidden>
+ <aside><strong>项目文件</strong><input id="filter" type="search" placeholder="筛选文件"><nav id="files"></nav>
+ <strong>章节导航</strong><nav id="outline"></nav></aside>
+ <section id="draft">
+  <nav id="tabs"></nav>
+  <div id="format"><span id="path"></span><button id="mode" hidden>富文本</button><div id="tools"></div></div>
+  <div id="canvas"><div id="source"></div><div id="web" hidden></div></div>
+ </section>
+ <div id="divider"></div>
+ <section id="reader">
+ <div id="pdfbar"><button id="expand" title="切换阅读或写稿">阅读</button><span id="pdfname">PDF 预览</span>
+ <button id="less" title="缩小">−</button><button id="fit" title="适应宽度">适宽</button><button id="more" title="放大">＋</button>
+ <button id="export" disabled>导出</button></div><div id="pages">按 Ctrl+S 保存并编译</div>
+ </section>
+</main>
+<footer><button id="message">就绪</button><span id="position"></span></footer>
+<dialog id="errors"><button id="dismiss">关闭</button><button id="jump" hidden>定位错误行</button><pre></pre></dialog>
+</body></html>

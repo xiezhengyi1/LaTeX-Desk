@@ -96,43 +96,11 @@ enum Monochrome {
     }
 }
 
-struct EditorDisplayControls: View {
-    @ObservedObject var preferences: EditorPreferences
-
-    var body: some View {
-        Picker("主题", selection: $preferences.theme) {
-            ForEach(EditorTheme.allCases) { theme in
-                Text(theme.title).tag(theme)
-            }
-        }
-        Menu("界面字号（\(preferences.interfacePercent)%）") {
-            Button("放大界面文字") { preferences.setInterfacePercent(preferences.interfacePercent + 10) }
-                .keyboardShortcut("=", modifiers: [.control, .command])
-                .disabled(preferences.interfacePercent >= EditorPreferences.interfaceSizes.upperBound)
-            Button("缩小界面文字") { preferences.setInterfacePercent(preferences.interfacePercent - 10) }
-                .keyboardShortcut("-", modifiers: [.control, .command])
-                .disabled(preferences.interfacePercent <= EditorPreferences.interfaceSizes.lowerBound)
-            Button("恢复为 100%") { preferences.setInterfacePercent(EditorPreferences.defaultInterfaceSize) }
-                .keyboardShortcut("0", modifiers: [.control, .command])
-        }
-        Menu("源码字号（\(preferences.fontSize) pt）") {
-            Button("增大字号") { preferences.setFontSize(preferences.fontSize + 1) }
-                .disabled(preferences.fontSize >= EditorPreferences.fontSizes.upperBound)
-            Button("减小字号") { preferences.setFontSize(preferences.fontSize - 1) }
-                .disabled(preferences.fontSize <= EditorPreferences.fontSizes.lowerBound)
-            Button("恢复默认字号") { preferences.setFontSize(EditorPreferences.defaultFontSize) }
-        }
-        Toggle("显示行号", isOn: $preferences.showsLineNumbers)
-    }
-}
-
 struct EditorDisplayCommands: Commands {
     @ObservedObject var preferences: EditorPreferences
 
     var body: some Commands {
         CommandMenu("编辑器") {
-            EditorDisplayControls(preferences: preferences)
-            Divider()
             Button("放大源码") { preferences.setFontSize(preferences.fontSize + 1) }
                 .keyboardShortcut("=", modifiers: .command)
                 .disabled(preferences.fontSize >= EditorPreferences.fontSizes.upperBound)

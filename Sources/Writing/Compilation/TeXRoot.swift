@@ -1,6 +1,14 @@
 import Foundation
 
 enum TeXRoot {
+    struct InvalidDirective: LocalizedError {
+        let path: String
+        let source: URL
+        let line: Int
+
+        var errorDescription: String? { "无法打开指定的主文件 \(path)。" }
+    }
+
     private static let rootDirective = try! NSRegularExpression(pattern: #"(?im)^[ \t]*%[ \t]*![ \t]*tex[ \t]+root[ \t]*=[ \t]*(.+?)[ \t]*\r?$"#)
     private static let commands = try! NSRegularExpression(pattern: #"%[^\r\n]*|\\verb\*?([^A-Za-z\r\n]).*?\1|\\(documentclass)\b|\\(?:input|include|subfile)\s*(?:\{([^{}\r\n]+)\}|([^\s%{}]+))|\\[^A-Za-z\r\n]"#)
 
@@ -24,7 +32,8 @@ enum TeXRoot {
             let path = src.substring(with:m.range(at:1)).trimmingCharacters(in:CharacterSet(charactersIn:"\"' \t"))
             let url = URL(fileURLWithPath:path,relativeTo:selected.deletingLastPathComponent()).absoluteURL.standardizedFileURL.resolvingSymlinksInPath()
             guard url.pathExtension.lowercased() == "tex", FileManager.default.isReadableFile(atPath:url.path) else {
-                throw NSError(domain:"LaTeXDesk",code:1,userInfo:[NSLocalizedDescriptionKey:"无法打开指定的主文件 \(path)。"])
+                let line = SourceStructure(src as String).sourceLine(at: m.range.location)
+                throw InvalidDirective(path: path, source: selected, line: line)
             }
             return url
         }

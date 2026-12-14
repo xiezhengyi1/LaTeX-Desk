@@ -1,13 +1,13 @@
-name: macOS release
+name: LaTeX Desk release
 on:
   push:
     branches: [main]
     paths: ['Info.plist', '.github/workflows/release.yml', 'scripts/build.sh', 'scripts/tex-bundle.py', 'scripts/package-dmg.sh']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  package:
+  macos:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -18,7 +18,6 @@ jobs:
           set -euo pipefail
           trap 'echo "::error::Build step failed at line $LINENO ($BASH_COMMAND) on $(uname -m)"' ERR
           test "$(uname -m)" = arm64
-          echo "RELEASE_TAG=v$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)" >> "$GITHUB_ENV"
           curl -fsSL --retry 4 'https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-aarch64-apple-darwin.tar.gz' -o "$RUNNER_TEMP/engine.tar.gz"
           echo "a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667  $RUNNER_TEMP/engine.tar.gz" | shasum -a 256 -c -
           tar -xf "$RUNNER_TEMP/engine.tar.gz" -C "$RUNNER_TEMP"
@@ -35,11 +34,61 @@ jobs:
           printf '%s\n' '\documentclass{article}' '\usepackage[T1]{fontenc}' '\usepackage{charter}' '\begin{document}' 'Charter \emph{Italic}. $x^2$' '\end{document}' > smoke.tex
           "$GITHUB_WORKSPACE/dist/LaTeX Desk.app/Contents/MacOS/LaTeXDesk" --check "$PWD/smoke.tex" "$PWD/out"
           test -s out/smoke.pdf
-      - name: Publish verified disk image
+      - name: Package disk image
+        run: ./scripts/package-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Windows/package-lock.json
+      - name: Test editor and project operations
+        shell: bash
+        run: |
+          node --test Tests/SVGEditor/*.test.js Tests/Windows/*.test.cjs
+          npm ci --prefix Windows --no-audit --no-fund
+      - name: Build and test portable app
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish both verified packages
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          ./scripts/package-dmg.sh
-          gh release create "$RELEASE_TAG" dist/*.dmg --target "$GITHUB_SHA" --title "LaTeX Desk $RELEASE_TAG" --notes-file docs/release-notes.md
+          version=$(node -p 'require("./Windows/package.json").version')
+          cd dist
+          mac="LaTeX-Desk-$version-macOS-arm64.dmg"
+          win="LaTeX-Desk-$version-Windows-x64.zip"
+          test -s "$mac" && test -s "$win"
+          sha256sum "$mac" "$win" > SHA256SUMS.txt
+          gh release create "v$version" "$mac" "$win" SHA256SUMS.txt --target "$GITHUB_SHA" --title "LaTeX Desk v$version" --notes-file ../docs/release-notes.md

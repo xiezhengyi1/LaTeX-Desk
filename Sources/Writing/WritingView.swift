@@ -7,14 +7,16 @@ private let accent = Color.primary
 struct WritingView: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject var preferences: EditorPreferences
+    @Environment(\.deskTabActive) private var active
     var isolated: DeskPane? = nil
-    @Environment(\.openWindow) private var openWindow
-    @StateObject private var formatTarget = FormatTarget()
+    var windowModel: DeskWindow? = nil
     @State private var sidebarEntry = SidebarEntry.files
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var rawLog = false
-    @AppStorage("workspace.sidebar.visible") private var sidebarVisible = true
-    @AppStorage("workspace.sidebar.width") private var sidebarWidth = 214.0
+    @SceneStorage("workspace.sidebar.visible") private var sidebarVisible = true
+    @SceneStorage("workspace.sidebar.width") private var sidebarWidth = 214.0
+    @SceneStorage("workspace.output.height") private var outputHeight = 175.0
+    @State private var showsFileFilter = false
+    @State private var fileFilter = ProjectFileFilter()
 
     private var interfaceScale: CGFloat { preferences.interfaceScale }
 
@@ -26,58 +28,39 @@ struct WritingView: View {
 
     @ViewBuilder private var windowContent: some View {
         if let isolated {
-            panel(isolated).frame(minWidth: 280, minHeight: 260)
+            WritingSplitPane(pane: isolated, workspace: workspace, preferences: preferences)
+                .frame(minWidth: 280, minHeight: 260)
                 .preferredColorScheme(preferences.theme.colorScheme)
-                .onAppear {
-                    if isolated == .pdf { workspace.separatePreview(true) }
-                    if isolated == .translation { workspace.translationWindowVisible = true }
-                }
-                .onDisappear {
-                    if isolated == .pdf { workspace.separatePreview(false) }
-                    if isolated == .translation { workspace.translationWindowVisible = false }
-                }
+                .onAppear { workspace.setDetached(isolated, visible: true) }
+                .onDisappear { workspace.setDetached(isolated, visible: false) }
         } else { mainWindow }
-    }
-
-    private func translateSelection(_ text: String) {
-        workspace.translateSelection(text)
-        if workspace.translationWindowVisible || !workspace.previewWindowVisible { openWindow(id: DeskPane.translation.rawValue) }
-    }
-
-    @ViewBuilder private func panel(_ pane: DeskPane) -> some View {
-        Group {
-            switch pane {
-            case .source: editor
-            case .pdf: preview
-            case .translation: TranslationPane(model: workspace.translation)
-            }
-        }.frame(minWidth: 160, maxWidth: .infinity, minHeight: 110, maxHeight: .infinity)
     }
 
     private var mainWindow: some View {
         ZStack {
             if workspace.folder != nil {
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) {
+                    HStack(spacing: sidebarVisible ? 0 : DeskChrome.collapsedSidebarGap) {
                         projectSidebar
-                        PaneLayout(settings: workspace.layout) { panel($0) }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        editorArea
                     }
                     .frame(maxHeight: .infinity)
-                    if workspace.showLog, let result = workspace.result {
-                        Divider()
-                        diagnostics(result).frame(height: 185)
-                    }
-                    Divider()
+                    .padding(DeskChrome.workspaceInsets(bottom: 4))
                     statusBar
                 }
             }
         }
-        .frame(minWidth: workspace.folder != nil && sidebarVisible ? sidebarWidth + 608 : 620, minHeight: 510)
+        .background(DeskChrome.base)
+        .frame(minWidth: workspace.folder != nil && sidebarVisible ? sidebarWidth + SidebarRail.width * interfaceScale + 570 : 670,
+               minHeight: 510)
+        .focusedSceneValue(\.projectFileFilter, active && workspace.folder != nil ? filterProjectFiles : nil)
         .tint(accent)
         .preferredColorScheme(preferences.theme.colorScheme)
         .onAppear {
             workspace.setPreviewWindowVisible(true)
+        }
+        .onChange(of: workspace.result?.diagnostics.first(where: { $0.level == .error })?.id) { _, id in
+            if id != nil { rawLog = false }
         }
         .onReceive(workspace.layout.$tree.map(\.panes).removeDuplicates()) { _ in DispatchQueue.main.async { workspace.checkPreview() } }
         .sheet(item: $workspace.diskConflict) { conflict in
@@ -85,7 +68,7 @@ struct WritingView: View {
         }
 
         .toolbar {
-            if workspace.folder != nil { workspaceToolbar }
+            if active && workspace.folder != nil { workspaceToolbar }
         }
 
     }
@@ -127,7 +110,8 @@ struct WritingView: View {
         #endif
 
         ToolbarItemGroup(placement: .primaryAction) {
-            LayoutMenu(settings: workspace.layout)
+            if let windowModel { TabSwitcherMenu(mode: .writing, model: windowModel) }
+            LayoutMenu(settings: workspace.layout, owner: workspace.id)
             Button { if workspace.building { workspace.stopBuild() } else { workspace.saveAndCompile() } } label: {
                 Label(workspace.building ? "停止" : "编译", systemImage: workspace.building ? "stop.fill" : "play.fill")
                     .font(.system(size: NSFont.systemFontSize * interfaceScale))
@@ -138,22 +122,26 @@ struct WritingView: View {
             .accessibilityIdentifier("build")
 
             Menu {
-                Button("打开 .tex 文件…", systemImage: "doc.text") {
+                Button("打开 TeX 或 Markdown 文件…", systemImage: "doc.text") {
                     workspace.showOpen(.source)
                 }.disabled(workspace.building)
-                Button("保存并编译", systemImage: "square.and.arrow.down") {
-                    workspace.saveAndCompile()
-                }.disabled(workspace.main == nil)
+                Button(workspace.editingMarkdown ? "保存" : "保存并编译", systemImage: "square.and.arrow.down") {
+                    workspace.saveFromKeyboard()
+                }.disabled(!workspace.editingMarkdown && workspace.main == nil)
                 Divider()
-                Toggle("外部源码或图片变化后编译", isOn: $workspace.autoBuild)
                 Button(workspace.showLog ? "隐藏编译日志" : "显示编译日志", systemImage: "text.alignleft") {
                     workspace.showLog.toggle()
                 }.disabled(workspace.result == nil)
-                Button("导出 PDF…", systemImage: "square.and.arrow.up") {
-                    workspace.exportPDF()
-                }.disabled(workspace.pdf == nil)
+                if workspace.editingMarkdown {
+                    Button("导出 Markdown 为 PDF…", systemImage: "doc.richtext") { workspace.exportMarkdown(.pdf) }
+                    Button("导出 Markdown 为 Word…", systemImage: "doc.text") { workspace.exportMarkdown(.word) }
+                } else {
+                    Button("导出 PDF…", systemImage: "square.and.arrow.up") {
+                        workspace.exportPDF()
+                    }.disabled(workspace.pdf == nil)
+                }
                 Divider()
-                EditorDisplayControls(preferences: preferences)
+                DeskSettingsButton(page: .editor)
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -174,205 +162,59 @@ struct WritingView: View {
 
     private var projectSidebar: some View {
         CollapsibleSidebar(sidebarVisible: $sidebarVisible, sidebarWidth: $sidebarWidth) {
-            ProjectSidebar(workspace: workspace, entry: sidebarEntry)
+            ProjectSidebar(workspace: workspace, entry: $sidebarEntry,
+                           showsFilter: $showsFileFilter, fileFilter: $fileFilter)
         } rail: {
-            SidebarRail(layout: workspace.layout) { entry in
+            SidebarRail(layout: workspace.layout, entry: sidebarVisible ? sidebarEntry : nil) { entry in
+                let close = entry == .files && sidebarVisible && sidebarEntry == .files
                 sidebarEntry = entry
-                sidebarVisible = true
+                sidebarVisible = !close
             }
         }
     }
 
-    private var editor: some View {
-        VStack(spacing: 0) {
-            fileHeader
-            Divider()
-            if let file = workspace.selected {
-                if file.pathExtension.lowercased() == "svg", workspace.sources[file] != nil {
-                    SVGEditor(workspace: workspace, file: file, fontSize: preferences.fontSize)
-                        .id(file)
-                } else if let source = workspace.sources[file] {
-                    FormatBar(target: formatTarget)
-                        .zIndex(1)
-                    Divider()
-                    SourceEditor(
-                        formatTarget: formatTarget,
-                        source: source.text,
-                        fontSize: preferences.fontSize,
-                        showsLineNumbers: preferences.showsLineNumbers,
-                        focusLine: workspace.jump.flatMap { $0.source == file ? $0 : nil },
-                        foldedBlocks: workspace.foldedBlocks[file, default: []],
-                        completions: { cite in
-                            Set(workspace.index.values.flatMap { cite ? $0.citations : $0.labels }).sorted()
-                        },
-                        onTranslate: translateSelection,
-                        onForward: { workspace.forward(file, line: $0) },
-                        onEdit: { workspace.change($0, in: file) },
-                        onLine: { if workspace.selected == file { workspace.selectionLine = $0 } },
-                        onFold: { workspace.foldedBlocks[file] = $0 }
-                    )
-                    .id(file)
-                    .accessibilityIdentifier("source-editor")
-                } else if file.pathExtension.lowercased() == "pdf" {
-                    PDFPane(url: file, onTranslate: translateSelection)
-                        .id(file)
-                        .accessibilityIdentifier("asset-preview")
-                } else {
-                    AssetPreview(url: file)
-                        .id(file)
-                        .accessibilityIdentifier("asset-preview")
+    private var editorArea: some View {
+        GeometryReader { geometry in
+            let height = geometry.size.height
+            let result = workspace.showLog ? workspace.result : nil
+            let gap = result == nil ? 0 : PaneDivider.thickness
+            let limit = 82.0...max(82, height - gap - 200)
+            let output = result == nil ? 0 : min(limit.upperBound, max(limit.lowerBound, outputHeight))
+            VStack(spacing: 0) {
+                PaneLayout(settings: workspace.layout) { pane in
+                    WritingSplitPane(pane: pane, workspace: workspace, preferences: preferences)
+                }
+                .frame(height: max(0, height - output - gap))
+                .deskCard()
+                if let result {
+                    PaneDivider(axis: .vertical, position: height - output - gap,
+                                range: (height - limit.upperBound - gap)...(height - limit.lowerBound - gap),
+                                label: "调整编译输出高度", showsLine: false) { outputHeight = height - gap - $0 }
+                        .frame(height: gap)
+                    diagnostics(result).frame(height: output).deskCard()
                 }
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
-    private var fileHeader: some View {
-        HStack(spacing: 6) {
-            DockGrip(pane: .source)
-            if let file = workspace.selected {
-                let directory = (workspace.relativePath(file) as NSString).deletingLastPathComponent
-                if !directory.isEmpty {
-                    Text(directory.replacingOccurrences(of: "/", with: "  /  "))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8 * interfaceScale, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: ProjectItem.fileSymbol(file))
-                        .foregroundStyle(.secondary)
-                    Text(file.lastPathComponent).fontWeight(.medium)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if workspace.sources[file]?.isDirty == true {
-                        Circle().fill(accent).frame(width: 5, height: 5)
-                            .accessibilityLabel("未保存")
-                    }
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
-                .layoutPriority(1)
-                .modifier(DockGrabRegion(pane: .source))
-                Spacer(minLength: 0).frame(maxHeight: .infinity).modifier(DockGrabRegion(pane: .source))
-                if workspace.conflictingFiles.contains(file) {
-                    Button("比较版本") { workspace.reviewConflict(file) }.buttonStyle(.borderless)
-                }
-                if Workspace.extensions.contains(file.pathExtension.lowercased()), workspace.pdf != nil {
-                    Button { workspace.forward(file, line: workspace.selectionLine) } label: {
-                        Image(systemName: "scope")
-                    }.buttonStyle(.borderless).help("在 PDF 中定位当前行（⌘点击源码）")
-                }
-                if !Workspace.extensions.contains(file.pathExtension.lowercased()) {
-                    Button { NSWorkspace.shared.open(file) } label: {
-                        Image(systemName: "arrow.up.right.square")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("在外部打开文件")
-                }
-            } else {
-                Text("源码").foregroundStyle(.secondary)
-                Spacer()
-            }
-        }
-        .font(.system(size: 12 * interfaceScale))
-        .padding(.horizontal, 12)
-        .frame(height: max(32, 36 * interfaceScale))
-        .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private var preview: some View {
-        VStack(spacing: 0) {
-            HStack {
-                DockGrip(pane: .pdf)
-                Text(workspace.pdf?.lastPathComponent ?? "PDF 预览")
-                    .font(.system(size: 12 * interfaceScale, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    .modifier(DockGrabRegion(pane: .pdf))
-                    .help(workspace.main.map { workspace.relativePath($0) } ?? "PDF 预览")
-                Spacer().frame(maxHeight: .infinity).modifier(DockGrabRegion(pane: .pdf))
-                if workspace.building, workspace.pdf != nil {
-                    Text("正在编译").font(.system(size: 11 * interfaceScale)).foregroundStyle(.secondary)
-                }
-                if let pdf = workspace.pdf {
-                    Button {
-                        NSWorkspace.shared.open(pdf)
-                    } label: {
-                        Image(systemName: "arrow.up.right.square")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("用系统 PDF 阅读器打开")
-                    .accessibilityLabel("在外部打开 PDF")
-                    Button {
-                        workspace.closePreview()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("关闭 PDF 预览")
-                    .accessibilityLabel("关闭 PDF 预览")
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: max(32, 36 * interfaceScale))
-            .background(Color(nsColor: .textBackgroundColor))
-            Divider()
-                .overlay {
-                    if workspace.building, workspace.pdf != nil {
-                        LoadingInk(lineWidths: [1], thickness: 2)
-                            .frame(height: 2)
-                            .allowsHitTesting(false)
-                    }
-                }
-            if let pdf = workspace.pdf {
-                PDFPane(url: pdf, temporary: true, index: workspace.previewIndex, target: workspace.pdfTarget, onReverse: workspace.reverse,
-                        onTranslate: translateSelection)
-                    .accessibilityIdentifier("pdf-preview")
-            } else {
-                VStack(spacing: 9) {
-                    if workspace.building {
-                        RoundedRectangle(cornerRadius: 4 * interfaceScale)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                            .overlay { RoundedRectangle(cornerRadius: 4 * interfaceScale).strokeBorder(.secondary.opacity(0.32)) }
-                            .overlay(alignment: .topLeading) {
-                                LoadingInk(lineWidths: [0.68, 1, 0.94, 0.78], thickness: 3 * interfaceScale)
-                                    .frame(height: 34 * interfaceScale)
-                                    .padding(9 * interfaceScale)
-                            }
-                            .frame(width: 62 * interfaceScale, height: 78 * interfaceScale)
-                            .accessibilityHidden(true)
-                    } else {
-                        Image(systemName: "doc")
-                            .font(.system(size: 32 * interfaceScale, weight: .ultraLight))
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(workspace.building ? "正在生成 PDF" : "编译后显示 PDF")
-                        .font(.system(size: 14 * interfaceScale))
-                        .foregroundStyle(.secondary)
-                    if !workspace.building {
-                        Text("⌘Return").font(.system(size: 12 * interfaceScale, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
-            }
+    private func filterProjectFiles() {
+        if !sidebarVisible {
+            sidebarVisible = true
+            showsFileFilter = true
+        } else {
+            showsFileFilter.toggle()
         }
     }
 
     private func diagnostics(_ result: BuildResult) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("构建输出", selection: $rawLog) {
-                    Text("诊断").tag(false)
-                    Text("完整日志").tag(true)
+            HStack(spacing: 4) {
+                ForEach([false, true], id: \.self) { full in
+                    Button { rawLog = full } label: {
+                        Text(full ? "完整日志" : "诊断").deskTab(active: rawLog == full, scale: interfaceScale)
+                    }.buttonStyle(.plain)
+                        .accessibilityAddTraits(rawLog == full ? .isSelected : [])
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 155 * interfaceScale)
                 Spacer()
                 Button {
                     workspace.showLog = false
@@ -380,9 +222,7 @@ struct WritingView: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel("关闭构建输出")
             }
-            .padding(.horizontal, 12)
-            .frame(height: max(28, 34 * interfaceScale))
-            Divider()
+            .deskTabHeader(interfaceScale)
             ScrollView {
                 if rawLog {
                     Text(result.log).font(.system(size: 11 * interfaceScale, design: .monospaced))
@@ -403,12 +243,16 @@ struct WritingView: View {
                                     Image(systemName: issue.level == .error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
                                         .foregroundStyle(issue.level == .error ? Color.primary : Color.secondary)
                                     if let file = issue.source, let line = issue.line {
-                                        Text("\(file.lastPathComponent):\(line)")
+                                        Text("\(workspace.relativePath(file)) · 第 \(line) 行")
                                             .font(.system(size: 11 * interfaceScale, design: .monospaced))
-                                            .foregroundStyle(accent)
+                                            .foregroundStyle(issue.level == .error ? Color(nsColor: .systemRed) : Color.secondary)
                                     }
-                                    Text(issue.message)
-                                        .font(.system(size: 12 * interfaceScale))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(issue.message).font(.system(size: 12 * interfaceScale))
+                                        if issue.line == nil, issue.level == .error {
+                                            Text("编译器未提供行号").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
                                     Spacer(minLength: 0)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -416,28 +260,45 @@ struct WritingView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(workspace.diagnosticSource(issue) == nil)
+                            .help(issue.context ?? issue.message)
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
                 }
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var statusBar: some View {
-        HStack {
-            Text(workspace.status)
-                .lineLimit(1)
-                .accessibilityIdentifier("build-status")
-            Spacer()
-            if let selected = workspace.selected, Workspace.extensions.contains(selected.pathExtension.lowercased()) { Text("第 \(workspace.selectionLine) 行") }
-            if workspace.hasEdits { Text("\(workspace.dirtyFiles.count) 个文件未保存") }
+        HStack(spacing: 12 * interfaceScale) {
+            HStack(spacing: 5) {
+                if workspace.building { ProgressView().controlSize(.small).scaleEffect(0.7) }
+                else if let result = workspace.result {
+                    Button { workspace.showLog.toggle() } label: {
+                        Image(systemName: result.diagnostics.contains { $0.level == .error }
+                              ? "exclamationmark.circle" : "checkmark.circle")
+                    }.buttonStyle(.plain).help("展开或收起编译输出").accessibilityLabel("编译输出")
+                }
+                Text(workspace.status).lineLimit(1).accessibilityIdentifier("build-status")
+            }
+            Spacer(minLength: 4)
+            if let selected = workspace.selected, Workspace.extensions.contains(selected.pathExtension.lowercased()) {
+                Text("第 \(workspace.selectionLine) 行").monospacedDigit()
+            }
+            if workspace.hasEdits { Label("\(workspace.dirtyFiles.count) 个文件未保存", systemImage: "circle.fill").lineLimit(1) }
         }
-        .font(.system(size: 11 * interfaceScale))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 26 * interfaceScale)
-        .background(.bar)
+        .deskStatus(interfaceScale, height: max(18, 20 * interfaceScale))
+    }
+}
+
+private struct ProjectFileFilterKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var projectFileFilter: (() -> Void)? {
+        get { self[ProjectFileFilterKey.self] }
+        set { self[ProjectFileFilterKey.self] = newValue }
     }
 }

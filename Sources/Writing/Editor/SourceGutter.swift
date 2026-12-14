@@ -28,7 +28,7 @@ final class SourceGutter: NSRulerView {
     func refresh() {
         guard let coordinator else { return }
         let digits = String(coordinator.structure.lineStarts.count).count
-        let newWidth = coordinator.parent.showsLineNumbers
+        let newWidth = (coordinator.parent.showsLineNumbers || !coordinator.parent.errorLines.isEmpty)
             ? max(46, 32 + CGFloat(digits) * CGFloat(coordinator.parent.fontSize) * 0.64)
             : 25
         if ruleThickness != newWidth { ruleThickness = newWidth }
@@ -51,13 +51,24 @@ final class SourceGutter: NSRulerView {
         let font = NSFont.monospacedDigitSystemFont(
             ofSize: max(9, CGFloat(coordinator.parent.fontSize - 2)), weight: .regular
         )
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Monochrome.rulerNumber]
+        let numberAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Monochrome.rulerNumber]
+
+        let errorAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .semibold),
+            .foregroundColor: NSColor.systemRed
+        ]
 
         func drawLine(at y: CGFloat, height: CGFloat, line: Int, fold: SourceFold?) {
             let point = convert(NSPoint(x: 0, y: y + offset.y), from: editor)
             let middle = point.y + height / 2
             guard bounds.minY - height <= middle, bounds.maxY + height >= middle else { return }
-            if coordinator.parent.showsLineNumbers {
+            let hasError = coordinator.parent.errorLines.contains(line)
+            if coordinator.parent.showsLineNumbers || hasError {
+                let attrs = hasError ? errorAttrs : numberAttrs
+                if hasError {
+                    NSColor.systemRed.withAlphaComponent(0.10).setFill()
+                    NSRect(x: 23, y: point.y, width: max(0, bounds.width - 24), height: height).fill()
+                }
                 let number = String(line) as NSString
                 let size = number.size(withAttributes: attrs)
                 number.draw(at: NSPoint(x: bounds.maxX - size.width - 8, y: middle - size.height / 2),

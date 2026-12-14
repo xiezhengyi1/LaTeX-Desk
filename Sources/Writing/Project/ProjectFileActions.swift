@@ -1,7 +1,17 @@
 import AppKit
 
 enum NewProjectItem: String, CaseIterable {
-    case file = "新建文件", directory = "新建文件夹", svg = "新建 SVG 图"
+    case directory = "新建文件夹", tex = "新建 TeX 文件", markdown = "新建 Markdown 文件", svg = "新建 SVG 文件", file = "新建其他文件"
+
+    var icon: String {
+        switch self {
+        case .directory: "folder.badge.plus"
+        case .tex: "doc.text"
+        case .markdown: "doc.richtext"
+        case .svg: "photo.artframe"
+        case .file: "doc.badge.plus"
+        }
+    }
 }
 
 enum ProjectFileActions {
@@ -18,6 +28,14 @@ enum ProjectFileActions {
 
     static func contains(_ item: URL, _ url: URL) -> Bool {
         item.path == url.path || url.path.hasPrefix(item.path + "/")
+    }
+
+    static func topLevel(_ urls: [URL]) -> [URL] {
+        var paths = Set<String>()
+        let entries = urls.map(\.standardizedFileURL).filter { paths.insert($0.path).inserted }
+        return entries.filter { entry in
+            !entries.contains { $0.path != entry.path && contains($0, entry) }
+        }
     }
 
     static func copy(_ sources: [URL], into directory: URL, asDuplicate: Bool) throws -> [URL] {
@@ -50,10 +68,11 @@ enum ProjectFileActions {
         return finished
     }
 
-    @MainActor static func copyToClipboard(_ url: URL) {
+    @MainActor static func copyToClipboard(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
         let board = NSPasteboard.general
         board.clearContents()
-        board.writeObjects([url as NSURL])
+        board.writeObjects(urls.map { $0 as NSURL })
     }
 
     @MainActor static func copyPath(_ path: String) {
@@ -63,6 +82,10 @@ enum ProjectFileActions {
     }
 
     @MainActor static var clipboardFiles: [URL] {
-        (NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        files(in: .general)
+    }
+
+    @MainActor static func files(in board: NSPasteboard) -> [URL] {
+        (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
 }

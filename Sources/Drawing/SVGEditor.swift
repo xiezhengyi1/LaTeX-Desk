@@ -6,6 +6,8 @@ struct SVGEditor: NSViewRepresentable {
     @ObservedObject var workspace: Workspace
     let file: URL
     let fontSize: Int
+    var visible = true
+    @Environment(\.deskTabActive) private var active
     @Environment(\.interfaceScale) private var scale
     @Environment(\.colorScheme) private var scheme
 
@@ -15,15 +17,16 @@ struct SVGEditor: NSViewRepresentable {
     }
     private static let shell = resource("editor", "html")
     private static let script: String? = {
-        let names = ["canvas", "objects", "connectors", "labels", "gestures", "editor", "layers", "inspector", "menus"]
+        let names = ["canvas", "objects", "arrows", "connectors", "labels", "gestures", "editor", "layers", "inspector",
+                     "menus", "diagram", "containers", "routing", "library", "stencils"]
         let parts = names.compactMap { resource($0, "js") }
         guard parts.count == names.count else { return nil }
-        return "(() => {\n\"use strict\";\n" + parts.joined(separator: "\n") + "\n})();"
+        return EditorToolStrip.webBootstrap + "\n(() => {\n\"use strict\";\n" + parts.joined(separator: "\n") + "\n})();"
     }()
 
     func makeCoordinator() -> Coordinator { Coordinator(workspace: workspace, file: file) }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> SVGCanvasWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -33,20 +36,24 @@ struct SVGEditor: NSViewRepresentable {
             bridge.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true, in: .defaultClient))
         }
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = SVGCanvasWebView(frame: .zero, configuration: config)
+        view.underPageBackgroundColor = DeskChrome.canvasColor
+        view.isHidden = !active || !visible
         context.coordinator.web = view
         view.navigationDelegate = context.coordinator
-        view.loadHTMLString(Self.shell ?? "<p>无法加载 SVG 编辑器。</p>", baseURL: nil)
         return view
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) {
+    func updateNSView(_ view: SVGCanvasWebView, context: Context) {
+        let hidden = !active || !visible
+        if view.isHidden != hidden { view.isHidden = hidden }
         let bridge = context.coordinator
         bridge.appearance = Appearance(scale: scale, size: fontSize, dark: scheme == .dark)
-        if let current = workspace.sources[file]?.text { bridge.update(current) }
+        if let current = workspace.sources[file]?.text { bridge.display(!hidden, text: current) }
     }
 
-    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ view: SVGCanvasWebView, coordinator: Coordinator) {
+        view.removeWheelMonitor()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "svgEditor", contentWorld: .defaultClient)
         view.navigationDelegate = nil
         view.stopLoading()
@@ -61,18 +68,36 @@ struct SVGEditor: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let workspace: Workspace
         let file: URL
-        weak var web: WKWebView?
+        weak var web: SVGCanvasWebView?
         var appearance = Appearance(scale: 1, size: 14, dark: false)
         private var sentAppearance: Appearance?
         private var sentFigurePath: String?
         private var buffer: String?
         private var revision = 0
         private var ready = false
+        private var loaded = false
+        private var visible = false
+        private var sentVisibility: Bool?
+        private var samplingColor = false
+        private var watchingStencils = false
 
         init(workspace: Workspace, file: URL) { self.workspace = workspace; self.file = file }
 
-        func update(_ text: String) {
+        func display(_ visible: Bool, text: String) {
+            self.visible = visible
+            if visible, !loaded, let web {
+                loaded = true
+                web.loadHTMLString(SVGEditor.shell ?? "<p>无法加载 SVG 编辑器。</p>", baseURL: nil)
+            }
+            update(text)
+        }
+
+        private func update(_ text: String) {
             guard ready, let web else { return }
+            if !visible {
+                sendVisibility()
+                return
+            }
             if appearance != sentAppearance {
                 sentAppearance = appearance
                 web.callAsyncJavaScript("svgDesk.appearance(scale, size, dark)", arguments: [
@@ -90,6 +115,14 @@ struct SVGEditor: NSViewRepresentable {
                 web.callAsyncJavaScript("svgDesk.load(source, version)", arguments: ["source": text, "version": revision],
                                         in: nil, in: .defaultClient, completionHandler: nil)
             }
+            sendVisibility()
+        }
+
+        private func sendVisibility() {
+            guard sentVisibility != visible, let web else { return }
+            sentVisibility = visible
+            web.callAsyncJavaScript("svgDesk.setVisible(active)", arguments: ["active": visible],
+                                    in: nil, in: .defaultClient, completionHandler: nil)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -101,7 +134,12 @@ struct SVGEditor: NSViewRepresentable {
                 buffer = nil
                 sentAppearance = nil
                 sentFigurePath = nil
+                sentVisibility = nil
                 update(current)
+            case "wheelBounds":
+                if let values = data["rect"] as? [Double], values.count == 4, values.allSatisfy(\.isFinite) {
+                    web?.wheelBounds = CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+                }
             case "edit":
                 guard data["version"] as? Int == revision, current == buffer else { update(current); return }
                 guard let value = data["source"] as? String, current != value else { return }
@@ -121,6 +159,8 @@ struct SVGEditor: NSViewRepresentable {
                 }
             case "importImage": importImage()
             case "importVector": importVector()
+            case "sampleColor":
+                if let id = data["id"] as? Int { sampleColor(id: id) }
             case "linkFigure": chooseFigurePDF()
             case "unlinkFigure":
                 workspace.unlinkFigure(file)
@@ -138,12 +178,49 @@ struct SVGEditor: NSViewRepresentable {
                 }
             case "save":
                 workspace.saveAndCompile()
+            case "stencils":
+                if !watchingStencils {
+                    watchingStencils = true
+                    NotificationCenter.default.addObserver(self, selector: #selector(refreshStencils),
+                        name: SVGStencilLibrary.changed, object: nil)
+                }
+                refreshStencils()
+            case "saveStencil", "removeStencil":
+                do {
+                    try SVGStencilLibrary.shared.update(data)
+                } catch { workspace.alert = error.localizedDescription }
             default: break
             }
         }
 
+        @objc private func refreshStencils() {
+            guard visible else { return }
+            do {
+                invoke("svgDesk.stencilLibrary(value)", value: try SVGStencilLibrary.shared.catalog())
+            } catch { workspace.alert = error.localizedDescription }
+        }
+
         private func invoke(_ script: String, value: String) {
             web?.callAsyncJavaScript(script, arguments: ["value":value], in: nil, in: .defaultClient, completionHandler: nil)
+        }
+
+        private func sampleColor(id: Int) {
+            guard visible, web?.window?.isKeyWindow == true, !samplingColor else { return }
+            samplingColor = true
+            Task { [weak self] in
+                let sampled = await NSColorSampler().sample()
+                guard let self else { return }
+                self.samplingColor = false
+                guard let web = self.web else { return }
+                var value: Any = NSNull()
+                if let color = sampled?.usingColorSpace(.sRGB) {
+                    let components = [color.redComponent, color.greenComponent, color.blueComponent]
+                        .map { Int((min(1, max(0, $0)) * 255).rounded()) }
+                    value = String(format: "#%02X%02X%02X", components[0], components[1], components[2])
+                }
+                web.callAsyncJavaScript("svgDesk.applySampledColor(id, color)", arguments: ["id": id, "color": value],
+                                        in: nil, in: .defaultClient, completionHandler: nil)
+            }
         }
 
         private func chooseFigurePDF() {
