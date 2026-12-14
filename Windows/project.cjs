@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {pathToFileURL} = require('node:url');
 const {randomUUID,createHash} = require('node:crypto');
 const {spawn} = require('node:child_process');
 const supported = /\.(tex|sty|cls|bib|bst|md|markdown|txt|svg|pdf)$/i;
@@ -66,7 +67,8 @@ async function compile(project,name,engine,bundle,signal) {
     const file=project.file(target);
     const temp=fs.mkdtempSync(path.join(os.tmpdir(),'latex-desk-'));
     const args=['--untrusted','--color','never','--outdir',temp];
-    if(bundle)args.push('--bundle',bundle);
+    // Tectonic checks for a URL first and treats a Windows drive letter as a scheme.
+    if(bundle)args.push('--bundle',pathToFileURL(bundle).href);
     args.push(file);
     let log='';
     try {
