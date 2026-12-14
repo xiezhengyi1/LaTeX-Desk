@@ -8,8 +8,8 @@
     <key>CFBundleExecutable</key><string>LaTeXDesk</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
-    <key>CFBundleVersion</key><string>81</string>
-    <key>CFBundleShortVersionString</key><string>0.5.59</string>
+    <key>CFBundleVersion</key><string>82</string>
+    <key>CFBundleShortVersionString</key><string>0.5.60</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>UTExportedTypeDeclarations</key>

@@ -4,8 +4,20 @@ const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {randomUUID}=require('node:crypto');
 const {Project,compile}=require('./project.cjs');
+const {TeXResources}=require('./tex-resources.cjs');
 const smoke=process.argv.includes('--smoke');
 app.setName('LaTeX Desk');
+const resources=new TeXResources(path.join(app.getPath('userData'),'TeX'));
+handle('resources',async action=>{
+    if(action==='download')resources.start();
+    if(action==='cancel')resources.cancel();
+    if(action==='remove' && resources.installed && !resources.task){
+        const result=await dialog.showMessageBox(win,{type:'question',message:'将完整离线包移到回收站？',
+            detail:'下次编译会按需下载缺少的资源，已有按需缓存将保留。',buttons:['取消','移到回收站'],cancelId:0,defaultId:0});
+        if(result.response===1)await require('electron').shell.trashItem(resources.file);
+    }
+    return resources.status();
+});
 const origin='desk://local/';
 let win,project,dirty=false,job,fixture;
 protocol.registerSchemesAsPrivileged([{scheme:'desk',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true}}]);
@@ -72,8 +84,10 @@ handle('compile',async (id,name)=>{
     const task=new AbortController();
     job=task;
     const engine=app.isPackaged?path.join(process.resourcesPath,'tectonic.exe'):(process.env.TECTONIC_BIN||'tectonic');
-    const bundle=app.isPackaged?path.join(process.resourcesPath,'texlive.zip'):process.env.TEX_BUNDLE;
-    try{return await compile(active,name,engine,bundle,task.signal);}
+    const bundle=(!app.isPackaged && process.env.TEX_BUNDLE) || resources.installed;
+    try{return await compile(active,name,engine,bundle,task.signal,file=>{
+        if(job===task && !win.isDestroyed())win.webContents.send('desk:downloading',file);
+    });}
     finally{if(job===task)job=null;}
 });
 handle('stop',()=>job?.abort());
@@ -142,7 +156,7 @@ app.whenReady().then(async ()=>{
         fs.writeFileSync(path.join(fixture,'main.tex'),'\\documentclass{article}\n\\begin{document}Test $x^2$\\end{document}\n');
         fs.writeFileSync(path.join(fixture,'note.md'),'# Hello\n');
         fs.writeFileSync(path.join(fixture,'fig.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220"></svg>');
-        setTimeout(()=>done(1,'smoke timeout'),120000);
+        setTimeout(()=>done(1,'smoke timeout'),900000);
     }
     win=new BrowserWindow({width:1360,height:860,minWidth:840,minHeight:510,show:!smoke,
         icon:path.join(__dirname,'ui','icon.png'),backgroundColor:'#edf0f6',
@@ -153,4 +167,8 @@ app.whenReady().then(async ()=>{
     win.on('close',event=>{if(!closeOK())event.preventDefault();else job?.abort();});
     await win.loadURL(origin+'index.html'+(smoke?'?smoke':''));
 }).catch(error=>done(1,String(error)));
-app.on('window-all-closed',()=>app.quit());
+app.on('window-all-closed',async ()=>{
+    resources.cancel();
+    await resources.task;
+    app.quit();
+});

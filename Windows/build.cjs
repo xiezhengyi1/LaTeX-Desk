@@ -39,8 +39,9 @@ if (process.argv.includes('--package')) {
     copy(path.dirname(require('electron')),dest);
     fs.renameSync(dest+'/electron.exe',dest+'/LaTeX Desk.exe');
     fs.rmSync(dest+'/resources/default_app.asar',{force:true});
-    for (const file of ['package.json','main.cjs','project.cjs','preload.cjs','ui']) copy(file,dest+'/resources/app/'+file);
-    for (const file of ['tectonic.exe','texlive.zip']) copy(path.join(process.env.ENGINE_DIR,file),dest+'/resources/'+file);
+    for (const file of ['package.json','main.cjs','project.cjs','tex-resources.cjs','preload.cjs','ui']) copy(file,dest+'/resources/app/'+file);
+    copy(path.join(process.env.ENGINE_DIR,'tectonic.exe'),dest+'/resources/tectonic.exe');
+    if (process.env.TEX_CHECKSUM_FILE) copy(process.env.TEX_CHECKSUM_FILE,dest+'/resources/app/texlive-v33.sha256');
     copy('../ThirdParty/Tectonic-LICENSE',dest+'/Tectonic-LICENSE');
     copy('README.md',dest+'/README.md');
 }

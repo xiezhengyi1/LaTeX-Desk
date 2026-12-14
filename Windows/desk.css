@@ -36,3 +36,13 @@ details>summary{cursor:pointer;padding:5px}details{padding-left:8px}
 dialog{border:1px solid var(--rule);background:var(--paper);color:var(--ink);border-radius:10px;max-width:75vw;max-height:70vh}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}#dismiss{float:right}
 .busy{animation:pulse 1s infinite alternate}@keyframes pulse{to{opacity:.56}}
+
+#preferences{width:460px;padding:22px 24px}
+#preferences::backdrop{background:#0004}
+#preferences form{float:right}
+#preferences h2{margin:0;padding-bottom:15px;border-bottom:1px solid var(--rule)}
+#preferences h3{font-size:15px;margin:20px 0 8px}
+#preferences p{line-height:1.6;color:var(--dim);overflow-wrap:anywhere}
+#preferences progress{display:block;width:100%;margin-bottom:14px;accent-color:var(--brand)}
+#preferences #resourceError{color:#dc5555}
+#resourceAction{border:1px solid var(--rule);padding:7px 12px}

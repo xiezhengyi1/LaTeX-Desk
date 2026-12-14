@@ -4,8 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dist="$root/dist"
 case "${1:-}" in
-    "") local_build=false ;;
-    --local) local_build=true ;;
+    ""|--local) ;;
     *) echo 'Usage: scripts/build.sh [--local]' >&2; exit 64 ;;
 esac
 engine="${TECTONIC_BIN:-}"
@@ -34,10 +33,8 @@ app="$stage/LaTeX Desk.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/bin"
 cp "$root/Info.plist" "$contents/"
-if "$local_build"; then
-    /usr/bin/plutil -insert LaTeXDeskUseTeXCache -bool YES "$contents/Info.plist"
-else
-    python3 "$root/scripts/tex-bundle.py" "$contents/Resources/texlive.zip"
+if [[ -n "${TEX_CHECKSUM_FILE:-}" ]]; then
+    cp "$TEX_CHECKSUM_FILE" "$contents/Resources/texlive-v33.sha256"
 fi
 cp -R "$root/Resources/ReaderIcons" "$root/Resources/SVGEditor" "$root/Resources/Markdown" "$root/Resources/EditorToolbar" "$contents/Resources/"
 cp "$root/ThirdParty/Tectonic-LICENSE" "$contents/Resources/"

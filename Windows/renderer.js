@@ -28,6 +28,39 @@ function updateTheme(){
     if(w?.updateMarkdown)w.updateMarkdown(active.text,dark,1,revision);
 }
 updateTheme();
+let resourceTimer;
+async function updateResources(action='status'){
+    clearTimeout(resourceTimer);
+    const state=await api.resources(action);
+    const button=$('resourceAction'),progress=$('resourceProgress');
+    const description=$('resourceStatus');
+    progress.hidden=!state.busy;
+    $('resourceError').hidden=!state.error;
+    $('resourceError').textContent=state.error;
+    if(state.busy){
+        description.textContent='正在下载并校验离线资源 · '+Math.floor(state.received/1e6)+' MB'+
+            (state.total?' / '+Math.ceil(state.total/1e6)+' MB':'');
+        if(state.total){progress.max=state.total;progress.value=state.received;}
+        else progress.removeAttribute('value');
+        if($('preferences').open)resourceTimer=setTimeout(guarded(()=>updateResources()),500);
+    }else{
+        description.textContent=state.installed?'完整离线资源已就绪 · v33':
+            '编译时按需下载并缓存。首次编译需要联网，已缓存的资源可离线使用。';
+    }
+    button.textContent=state.busy?'取消下载':state.installed?'移除离线包…':'下载完整离线资源包（约 1.5 GB）';
+    button.disabled=false;
+    button.onclick=guarded(async()=>{
+        button.disabled=true;
+        try{await updateResources(state.busy?'cancel':state.installed?'remove':'download');}
+        finally{button.disabled=false;}
+    });
+}
+$('settings').onclick=guarded(async()=>{
+    $('preferences').showModal();
+    await updateResources();
+});
+$('preferences').onclose=()=>clearTimeout(resourceTimer);
+api.onDownload(file=>{if(building)status('正在下载编译资源 · '+file);});
 $('theme').onclick=()=>{dark=!dark;localStorage.theme=dark?'dark':'light';updateTheme();};
 function tree(){
     const nav=$('files'),folders=new Map([['',nav]]);
@@ -291,7 +324,9 @@ $('build').onclick=()=>building?api.stop():tex?save():status('请先打开 TeX �
 window.deskKey=e=>{
     if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
     const key=e.key.toLowerCase();
-    if(key==='s')save();
+    if($('preferences').open)return;
+    if(key===',')$('settings').click();
+    else if(key==='s')save();
     else if(key==='o')open(e.shiftKey?'file':'folder');
     else if(key==='enter')$('build').click();
     else if(key==='w' && active)closeTab(active);
@@ -351,13 +386,16 @@ window.editorMessage=async(w,m)=>{
 
 if(location.search==='?smoke'){
     const until=async(check,label)=>{
-        for(let i=0;i<500;i++){
+        for(let i=0;i<14500;i++){
             if(check())return;
             await new Promise(resolve=>setTimeout(resolve,60));
         }
         throw Error(label+' '+$('message').textContent+' '+details);
     };
     try {
+        $('settings').click();
+        await until(()=>$('preferences').open && !$('resourceAction').disabled,'Settings did not load');
+        $('preferences').close();
         await load(await api.open('folder'));
         cm.replaceRange('% saved by smoke test\n',{line:0,ch:0});
         await save();

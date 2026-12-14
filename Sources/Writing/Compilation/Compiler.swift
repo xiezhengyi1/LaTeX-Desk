@@ -42,16 +42,8 @@ enum TeXCompiler {
         process.currentDirectoryURL = main.deletingLastPathComponent()
         var arguments = ["--synctex", "--untrusted", "--color", "never", "--keep-logs", "--outdir", output.path,
                          "./" + main.lastPathComponent]
-        if let bundle = Bundle.main.url(forResource: "texlive", withExtension: "zip") {
+        if let bundle = TeXResources.installed {
             arguments.insert(contentsOf: ["--bundle", bundle.path], at: 0)
-        } else if Bundle.main.object(forInfoDictionaryKey: "LaTeXDeskUseTeXCache") as? Bool == true {
-            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            if let bundle = support?.appendingPathComponent("LaTeX Desk/TeX/texlive.zip"),
-               FileManager.default.isReadableFile(atPath: bundle.path) {
-                arguments.insert(contentsOf: ["--bundle", bundle.path], at: 0)
-            }
-        } else {
-            throw ProjectFileActions.error("安装包缺少离线 TeX 资源，请重新安装。")
         }
         process.arguments = arguments
         process.standardOutput = logHandle

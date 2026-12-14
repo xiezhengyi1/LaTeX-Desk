@@ -7,8 +7,8 @@
 - PDF 预览支持文字选择、适宽、缩放和导出。点击「阅读」可展开预览。拖动中间分隔线可调整宽度。
 - 选 SVG 使用图形库与属性面板。箭头两端独立调节，图形库保存在本机用户目录中。Markdown 支持富文本、源码和并排编辑。
 
-本版内置 Tectonic 0.17.0 和离线 TeX 资源。项目中使用的系统字体需要在 Windows 上安装。尚未移植 macOS 的文献库、PDF 批注、SyncTeX 双向定位、自动关联插图编译、Markdown 文档导出和翻译服务。SVG 导出 PDF 使用栅格图。
+本版内置 Tectonic 0.17.0。首次编译联网按需下载字体与宏包，以后复用本机缓存。右上角「设置」（Ctrl+,）可下载、取消或移除完整离线资源包。项目中使用的系统字体需要在 Windows 上安装。尚未移植 macOS 的文献库、PDF 批注、SyncTeX 双向定位、自动关联插图编译、Markdown 文档导出和翻译服务。SVG 导出 PDF 使用栅格图。
 
 ## 从源码运行
 
-使用 Node.js 24，在 Windows 子目录执行 `npm ci`。设置 TECTONIC_BIN 指向 Tectonic 可执行文件，TEX_BUNDLE 可指定本地 TeX ZIP。运行 `npm start` 启动，`npm run smoke` 用临时项目测试编译、预览和编辑。回到仓库根目录使用 PowerShell 7 运行 `./scripts/package-windows.ps1` 生成包含离线资源的 Windows x64 ZIP，需要 Python 3、curl 和 7-Zip。
+使用 Node.js 24，在 Windows 子目录执行 `npm ci`。设置 TECTONIC_BIN 指向 Tectonic 可执行文件，TEX_BUNDLE 可指定本地 TeX ZIP。运行 `npm start` 启动，`npm run smoke` 用临时项目测试编译、预览和编辑。回到仓库根目录使用 PowerShell 7 运行 `./scripts/package-windows.ps1` 生成轻量版 Windows x64 ZIP，需要 curl 和 7-Zip。

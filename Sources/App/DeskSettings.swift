@@ -131,6 +131,8 @@ struct DeskSettings: View {
                 Toggle("外部源码或图片变化后编译", isOn: $autoBuild).toggleStyle(.switch)
                 Text("在外部工具保存项目文件或更新插图后，自动重编译 PDF。")
                     .foregroundStyle(.secondary)
+                Divider()
+                TeXResourceSettings()
             case .reading:
                 Toggle("深色模式下反转 PDF 纸面", isOn: $nightPaper).toggleStyle(.switch)
                 Toggle("显示文献库详情栏", isOn: $libraryInspector).toggleStyle(.switch)

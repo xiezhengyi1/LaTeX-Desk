@@ -8,6 +8,14 @@
 
 在同一发布页可下载 **Windows x64 预览版 ZIP**。完整解压后启动 LaTeX Desk.exe。支持项目文件、TeX 编辑编译、PDF 预览、Markdown 和 SVG 绘图。Windows 版尚未签名，平台差异、快捷键和构建方式见 [Windows 使用说明](Windows/README.md)。
 
+## 字体和宏包
+
+两端均内置 Tectonic 0.17.0。首次编译需要联网初始化，可能耗时几分钟。之后复用 Tectonic 的本机缓存，遇到新的宏包或 TeX 字体才下载。系统字体仍需单独安装。
+
+如需完整离线编译，macOS 打开 **设置 → 编译**，Windows 点击右上角 **设置**（Ctrl+,），选择 **下载完整离线资源包**。两端共用同一份 v33 文件（约 1.5 GB），下载后自动校验 SHA-256，下次编译直接使用。取消下载或校验失败时仍可按需编译。移除离线包不会清除按需缓存。
+
+离线包保存在 macOS 的 `~/Library/Application Support/LaTeX Desk/TeX/texlive-v33.zip` 或 Windows 的 `%APPDATA%\LaTeX Desk\TeX\texlive-v33.zip`。macOS 也会沿用该目录下旧版的 `texlive.zip`。
+
 ## macOS 使用
 
 1. 在 Finder 中打开 **LaTeX Desk.app**。
@@ -15,7 +23,7 @@
 3. 按 **⌘S** 保存所有修改并编译主文件。选中独立 `.tex` 时编译该稿件，章节文件使用 `% !TeX root = …` 或项目中的包含关系确定主文件。每次保存都会编译，排版未变时保留当前 PDF、选区和高亮，仅更新这次编译的源码定位信息；局部改动优先替换有变化的页面。调整面板或窗口大小会保留阅读位置和倍率。正在编译时再次保存，会在当前任务结束后编译最后一次保存的内容。**⌘Return** 在空闲时编译，在编译中停止。出错时点击带文件名和行号的诊断，跳到相应源码。如果本项目已有成功生成的 PDF，失败时会保留该预览。
 4. 点击 **导出 PDF**，选择保存位置。关闭或替换预览、切换主文件、打开其他项目及正常退出时，应用会清理不再使用的临时 PDF、编译日志和空目录。编译失败时，可在应用里查看本次日志。
 
-内置的 Tectonic v33 宏包与字体可离线使用。应用默认关闭 shell escape。需要 Inkscape 转换的 `\includesvg`、`minted` 等项目应先准备好相应的预生成文件，或在另一个受控的构建环境中编译。应用支持编辑 UTF-8 和带 BOM 的 UTF-16 源码。
+应用默认关闭 shell escape。需要 Inkscape 转换的 `\includesvg`、`minted` 等项目应先准备好相应的预生成文件，或在另一个受控的构建环境中编译。应用支持编辑 UTF-8 和带 BOM 的 UTF-16 源码。
 
 左侧项目树会显示 `figures` 和其他子目录，点击目录展开，点击图文件在编辑区预览。顶部左侧按钮或 **⌘⌥1** 可隐藏和恢复项目树，也可以拖动分隔线调整宽度。日志和导出入口在工具栏右侧的更多菜单里。
 
@@ -89,7 +97,7 @@
 
 ## 构建
 
-本机开发可运行 `./scripts/build.sh --local`，直接使用 Tectonic 已缓存的字体和宏包，遇到缺失资源时按需联网获取。构建完整离线版使用下方命令。
+本机与发布版本均默认构建轻量版。
 
 使用 Xcode 的 macOS SDK 和当前架构的原生 Tectonic 可执行文件。默认取 PATH 中的 `tectonic`，也可以显式指定：
 
@@ -97,7 +105,7 @@
 TECTONIC_BIN=/absolute/path/to/tectonic ./scripts/build.sh
 ```
 
-首次构建会下载 Tectonic 官方 v33 完整 TeX 资源（约 2.88 GB），压缩后放入应用。构建缓存位于 `~/Library/Caches/LaTeXDeskBuild`。离线编译使用随应用附带的字体、字形映射和宏包。通过系统名称指定的字体须在本机可用。
+发布流程用 scripts/tex-bundle.py 单独制作 v33 离线包，并将其 SHA-256 校验码写入两个应用。开发构建在用户选择下载离线包时从对应 GitHub Release 获取校验码。
 
 构建在 `dist/` 生成本地签名的应用。当前产物为 Apple silicon 版本，已在本机 macOS 上验证。
 

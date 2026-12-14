@@ -526,6 +526,24 @@ final class Workspace: ObservableObject {
                 return
             }
             status = "正在编译 \(main.lastPathComponent)…"
+            let watch = Task {
+                guard TeXResources.installed == nil else { return }
+                let log = output.appendingPathComponent("build-output.txt")
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+                    guard !Task.isCancelled, !control.wasCancelled,
+                          let file = try? FileHandle(forReadingFrom: log) else { continue }
+                    defer { try? file.close() }
+                    guard let size = try? file.seekToEnd() else { continue }
+                    try? file.seek(toOffset: size > 1024 ? size - 1024 : 0)
+                    guard let tail = try? file.read(upToCount: 1024),
+                          let line = String(decoding: tail, as: UTF8.self).split(whereSeparator: \.isNewline).last else { continue }
+                    let prefix = "note: downloading "
+                    let label = line.hasPrefix(prefix) ? "正在下载编译资源 · " + String(line.dropFirst(prefix.count)) : "正在编译 \(main.lastPathComponent)…"
+                    if status != label { status = label }
+                }
+            }
+            defer { watch.cancel() }
             let job = await Task.detached(priority: .userInitiated) {
                 Result { () -> BuildResult in
                     var result = try TeXCompiler.compile(main: main, output: output, control: control)

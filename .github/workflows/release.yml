@@ -7,11 +7,42 @@ on:
 permissions:
   contents: read
 jobs:
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 90
+  resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
+      - name: Prepare one shared optional TeX archive
+        run: |
+          mkdir offline
+          python3 scripts/tex-bundle.py offline/texlive-v33.zip
+          cd offline
+          sha256sum texlive-v33.zip > texlive-v33.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline
+          path: offline/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  macos:
+    needs: resources
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      TEX_CHECKSUM_FILE: ${{ github.workspace }}/offline/texlive-v33.sha256
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline
+          path: offline
+      - name: Verify resource integrity
+        shell: bash
+        run: |
+          cd offline
+          shasum -a 256 -c texlive-v33.sha256
+
       - name: Build Apple silicon app
         shell: bash
         run: |
@@ -26,14 +57,23 @@ jobs:
             tail -5 "$RUNNER_TEMP/desk-build.log" | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
-      - name: Verify offline fonts and compiler
+      - name: Test on-demand compilation, cached rerun and full offline package
         shell: bash
         run: |
           set -euo pipefail
+          test ! -e "dist/LaTeX Desk.app/Contents/Resources/texlive.zip"
+          cmp "$TEX_CHECKSUM_FILE" "dist/LaTeX Desk.app/Contents/Resources/texlive-v33.sha256"
           cd "$RUNNER_TEMP"
+          export TECTONIC_CACHE_DIR="$PWD/cold"
+          mkdir cold
           printf '%s\n' '\documentclass{article}' '\usepackage[T1]{fontenc}' '\usepackage{charter}' '\begin{document}' 'Charter \emph{Italic}. $x^2$' '\end{document}' > smoke.tex
           "$GITHUB_WORKSPACE/dist/LaTeX Desk.app/Contents/MacOS/LaTeXDesk" --check "$PWD/smoke.tex" "$PWD/out"
           test -s out/smoke.pdf
+          ./tectonic --only-cached --untrusted smoke.tex
+          test -s smoke.pdf
+          mkdir full
+          TECTONIC_CACHE_DIR="$PWD/full" ./tectonic --untrusted --only-cached --bundle "$GITHUB_WORKSPACE/offline/texlive-v33.zip" --outdir full smoke.tex
+          test -s full/smoke.pdf
       - name: Package disk image
         run: ./scripts/package-dmg.sh
       - uses: actions/upload-artifact@v4
@@ -44,10 +84,23 @@ jobs:
           compression-level: 0
           retention-days: 1
   windows:
+    needs: resources
     runs-on: windows-2025
     timeout-minutes: 90
+    env:
+      TEX_CHECKSUM_FILE: ${{ github.workspace }}/offline/texlive-v33.sha256
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline
+          path: offline
+      - name: Verify resource integrity
+        shell: bash
+        run: |
+          cd offline
+          sha256sum -c texlive-v33.sha256
+
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -90,5 +143,6 @@ jobs:
           mac="LaTeX-Desk-$version-macOS-arm64.dmg"
           win="LaTeX-Desk-$version-Windows-x64.zip"
           test -s "$mac" && test -s "$win"
-          sha256sum "$mac" "$win" > SHA256SUMS.txt
-          gh release create "v$version" "$mac" "$win" SHA256SUMS.txt --target "$GITHUB_SHA" --title "LaTeX Desk v$version" --notes-file ../docs/release-notes.md
+          sha256sum -c texlive-v33.sha256
+          sha256sum "$mac" "$win" texlive-v33.zip > SHA256SUMS.txt
+          gh release create "v$version" "$mac" "$win" texlive-v33.zip SHA256SUMS.txt --target "$GITHUB_SHA" --title "LaTeX Desk v$version" --notes-file ../docs/release-notes.md

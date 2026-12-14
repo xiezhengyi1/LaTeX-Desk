@@ -62,7 +62,7 @@ class Project {
         return this.list().find(n=>/^main\.tex$/i.test(n)) || name;
     }
 }
-async function compile(project,name,engine,bundle,signal) {
+async function compile(project,name,engine,bundle,signal,onDownload) {
     const target=project.target(name);
     const file=project.file(target);
     const temp=fs.mkdtempSync(path.join(os.tmpdir(),'latex-desk-'));
@@ -77,7 +77,11 @@ async function compile(project,name,engine,bundle,signal) {
             const stop=()=>child.kill();
             const timeout=setTimeout(stop,180000);
             signal.addEventListener('abort',stop,{once:true});
-            for (const stream of [child.stdout,child.stderr])stream.setEncoding('utf8').on('data',data=>{log=(log+data).slice(-65536);});
+            for (const stream of [child.stdout,child.stderr])stream.setEncoding('utf8').on('data',data=>{
+                log=(log+data).slice(-65536);
+                const file=data.match(/note: downloading ([^\r\n]+)/)?.[1];
+                if(file){timeout.refresh();onDownload?.(file);}
+            });
             child.once('error',reject);
             child.once('close',code=>{
                 clearTimeout(timeout);

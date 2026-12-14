@@ -21,7 +21,17 @@
  <button id="build" title="编译或停止 (Ctrl+Enter)">▶ 编译</button>
  <button id="view" title="显示或隐藏 PDF">PDF</button>
  <button id="theme" title="切换深色或浅色">◐</button>
+ <button id="settings" title="设置 (Ctrl+,)" aria-label="设置">⚙</button>
 </header>
+<dialog id="preferences" aria-labelledby="settingsTitle">
+ <form method="dialog"><button title="关闭设置" aria-label="关闭设置">✕</button></form>
+ <h2 id="settingsTitle">设置</h2>
+ <h3>编译 · TeX 字体与宏包</h3>
+ <p id="resourceStatus" role="status"></p>
+ <progress id="resourceProgress" hidden></progress>
+ <p id="resourceError" role="alert" hidden></p>
+ <button id="resourceAction" disabled>正在检查…</button>
+</dialog>
 <section id="home">
  <button id="wordmark" aria-label="打开项目">L<sup>A</sup>T<sub>E</sub>X</button>
  <div><button id="homeOpen">打开项目　Ctrl+O</button> <button id="homeFile">打开文件</button> <button id="homeNew">新建文稿</button></div>
