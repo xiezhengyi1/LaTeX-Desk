@@ -1,7 +1,7 @@
 {
   "name": "latex-desk",
   "productName": "LaTeX Desk",
-  "version": "0.5.61",
+  "version": "0.5.62",
   "private": true,
   "main": "main.cjs",
   "scripts": {

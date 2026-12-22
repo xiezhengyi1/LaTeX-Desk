@@ -26,7 +26,7 @@ enum EditorToolStrip {
         }
         """
         guard let css = resource("style", "css"), let hints = resource("hints", "js"),
-              let data = try? JSONEncoder().encode(metrics + "\n" + css) else { return "" }
+              let data = try? JSONEncoder().encode(css + "\n" + metrics) else { return "" }
         return """
         (() => {
           const sheet = document.createElement("style");

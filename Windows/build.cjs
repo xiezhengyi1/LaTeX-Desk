@@ -9,7 +9,7 @@ const version = read('../Info.plist').match(/CFBundleShortVersionString<\/key>\s
 if (version !== require('./package.json').version) throw Error('Update Windows/package.json version');
 fs.rmSync(ui,{recursive:true,force:true});
 fs.mkdirSync(ui);
-for (const file of ['index.html','desk.css','renderer.js','pdf.js','bridge.js']) copy(file,ui+'/'+file);
+for (const file of ['index.html','desk.css','renderer.js','source-commands.mjs','pdf.js','bridge.js']) copy(file,ui+'/'+file);
 copy('../Resources/AppIcon.png',ui+'/icon.png');
 copy('../Resources/Markdown/vendor',ui+'/md/vendor');
 copy('../Resources/Markdown/preview.css',ui+'/md/preview.css');

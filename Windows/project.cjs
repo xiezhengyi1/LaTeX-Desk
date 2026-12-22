@@ -93,7 +93,7 @@ async function compile(project,name,engine,bundle,signal,onDownload) {
         if(status!==0)throw Error(log || '编译超时或异常退出');
         const data=fs.readFileSync(path.join(temp,path.parse(file).name+'.pdf'));
         if (data.subarray(0,5).toString()!=='%PDF-')throw Error('编译未生成有效 PDF');
-        return {target,hash:hash(data),data:new Uint8Array(data)};
+        return {target,hash:hash(data),data:new Uint8Array(data),log};
     } finally {fs.rmSync(temp,{recursive:true,force:true,maxRetries:3});}
 }
 module.exports={Project,compile,supported};

@@ -85,7 +85,7 @@ extension EnvironmentValues {
 
 enum Monochrome {
     static let selectedBackground = shade("EditorSelection", light: 0.82, dark: 0.34)
-    static let ruler = shade("EditorRuler", light: 0.975, dark: 0.14)
+    static let ruler = DeskChrome.tabStripColor
     static let rulerNumber = shade("EditorRulerNumber", light: 0.35, dark: 0.64)
 
     private static func shade(_ name: String, light: CGFloat, dark: CGFloat) -> NSColor {

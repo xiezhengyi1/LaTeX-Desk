@@ -1,10 +1,10 @@
 import {getDocument, GlobalWorkerOptions, TextLayer} from './pdf/pdf.min.mjs';
 GlobalWorkerOptions.workerSrc=new URL('./pdf/pdf.worker.min.mjs',location.href).href;
-const pages=document.querySelector('#pages');
+const pages=document.querySelector('#pages'),emptyPDF=document.querySelector('#emptyPDF');
 let pdf,scale=1,generation=0,serial=0,observer,contents;
 export function clear(){
     serial++;generation++;observer?.disconnect();pdf?.destroy();pdf=null;contents=null;
-    pages.textContent='按 Ctrl+S 保存并编译';
+    pages.replaceChildren(emptyPDF);
     document.querySelector('#export').disabled=true;
     document.querySelector('#pdfname').textContent='PDF 预览';
 }

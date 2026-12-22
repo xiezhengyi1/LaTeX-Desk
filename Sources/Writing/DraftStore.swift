@@ -30,8 +30,10 @@ enum DraftStore {
             try? FileManager.default.removeItem(at: dir)
         }
     }
-    static func read(root: URL) -> [Draft] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: directory(root), includingPropertiesForKeys: nil)) ?? []
+    static func read(root: URL, only file: URL? = nil) -> [Draft] {
+        let dir = directory(root)
+        let urls = file.map { [dir.appendingPathComponent(hash($0.path) + ".json")] }
+            ?? (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         return urls.compactMap { try? JSONDecoder().decode(Draft.self, from: Data(contentsOf: $0)) }
     }
 }

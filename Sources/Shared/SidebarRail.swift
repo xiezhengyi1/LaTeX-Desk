@@ -7,12 +7,13 @@ struct SidebarRail: View {
     @Environment(\.interfaceScale) private var interfaceScale
     @ObservedObject var layout: PaneSettings
     let entry: SidebarEntry?
+    var standalone = false
     let reveal: (SidebarEntry) -> Void
     var body: some View {
         VStack(spacing: 5) {
-            icon("folder", "项目文件", active: entry == .files) { reveal(.files) }
+            if !standalone { icon("folder", "项目文件", active: entry == .files) { reveal(.files) } }
             icon("list.bullet.indent", "章节大纲", active: entry == .outline) { reveal(.outline) }
-            icon("magnifyingglass", "项目搜索", active: entry == .search) { reveal(.search) }
+            icon("magnifyingglass", standalone ? "文件搜索" : "项目搜索", active: entry == .search) { reveal(.search) }
             Divider().padding(.horizontal,10).padding(.vertical,4)
             ForEach(layout.available) { pane in
                 let image = pane == .source ? "chevron.left.forwardslash.chevron.right" : pane == .pdf ? "doc.richtext" : "character.bubble"
@@ -44,7 +45,7 @@ struct RailButton: View {
             Image(systemName:image).font(.system(size:15 * interfaceScale,weight: active ? .semibold : .regular))
                 .foregroundStyle(active || hovered ? Color.primary : .secondary)
                 .frame(width: 32 * interfaceScale, height: 32 * interfaceScale)
-                .background(Color.primary.opacity(hovered ? 0.12 : active ? 0.09 : 0),in: RoundedRectangle(cornerRadius: 6))
+                .background(active ? DeskChrome.selection : hovered ? DeskChrome.hover : .clear, in: RoundedRectangle(cornerRadius: DeskChrome.controlRadius))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
             .help(label).accessibilityLabel(label)

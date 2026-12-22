@@ -62,9 +62,9 @@ struct DeskSettings: View {
                         Label(page.rawValue, systemImage: page.symbol)
                             .fontWeight(selected ? .semibold : .regular)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10).padding(.vertical, 9)
+                            .padding(.horizontal, 10).frame(height: DeskChrome.tabHeight(scale))
                             .contentShape(Rectangle())
-                            .background(selected ? Color.accentColor.opacity(0.15) : .clear,
+                            .background(selected ? DeskChrome.selection : .clear,
                                         in: RoundedRectangle(cornerRadius: 7))
                     }
                     .buttonStyle(.plain)
@@ -75,14 +75,13 @@ struct DeskSettings: View {
             }
             .padding(12).padding(.top, 7)
             .frame(width: 164 + 64 * max(0, scale - 1))
-            .background(Color(nsColor: .controlBackgroundColor))
-            Divider()
+            .background(DeskChrome.base)
             VStack(alignment: .leading, spacing: 0) {
                 Text(navigation.page.rawValue)
-                    .font(.system(size: 21 * scale, weight: .semibold))
+                    .font(.system(size: 17 * scale, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 22).padding(.vertical, 16)
-                Divider()
+                DeskRule()
                 if navigation.page == .translation {
                     TranslationSettings()
                 } else {
@@ -92,10 +91,12 @@ struct DeskSettings: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .deskCard()
         }
+        .padding(.trailing, 10).padding(.vertical, 8)
         .font(.system(size: 13 * scale))
         .environment(\.interfaceScale, scale)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(DeskChrome.base)
         .frame(width: 722 + 75 * max(0, scale - 1), height: 535 + 142 * max(0, scale - 1))
         .preferredColorScheme(preferences.theme.colorScheme)
     }
@@ -104,10 +105,15 @@ struct DeskSettings: View {
         VStack(alignment: .leading, spacing: 14) {
             switch navigation.page {
             case .appearance:
-                Picker("主题", selection: $preferences.theme) {
-                    ForEach(EditorTheme.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented)
-                Divider()
+                Text("主题").fontWeight(.medium)
+                HStack(spacing: 12) {
+                    ForEach(EditorTheme.allCases) { theme in
+                        ThemeChoice(theme: theme, selected: theme == preferences.theme) {
+                            preferences.theme = theme
+                        }
+                    }
+                }
+                DeskRule()
                 row("界面字号") {
                     Stepper("\(preferences.interfacePercent)%", value: Binding(
                         get: { preferences.interfacePercent }, set: preferences.setInterfacePercent
@@ -119,9 +125,9 @@ struct DeskSettings: View {
                         get: { preferences.fontSize }, set: preferences.setFontSize
                     ), in: EditorPreferences.fontSizes).monospacedDigit()
                 }
-                Divider()
+                DeskRule()
                 Toggle("显示行号", isOn: $preferences.showsLineNumbers).toggleStyle(.switch)
-                Divider()
+                DeskRule()
                 row("Markdown 正文最大宽度") {
                     Stepper("\(markdownWidth) pt", value: $markdownWidth, in: 450...1690, step: 40)
                         .monospacedDigit().disabled(markdownFullWidth)
@@ -131,12 +137,12 @@ struct DeskSettings: View {
                 Toggle("外部源码或图片变化后编译", isOn: $autoBuild).toggleStyle(.switch)
                 Text("在外部工具保存项目文件或更新插图后，自动重编译 PDF。")
                     .foregroundStyle(.secondary)
-                Divider()
+                DeskRule()
                 TeXResourceSettings()
             case .reading:
                 Toggle("深色模式下反转 PDF 纸面", isOn: $nightPaper).toggleStyle(.switch)
                 Toggle("显示文献库详情栏", isOn: $libraryInspector).toggleStyle(.switch)
-                Divider()
+                DeskRule()
                 row("默认高亮颜色") { inkPicker($highlight) }
                 row("默认下划线颜色") { inkPicker($underline) }
             case .translation:
@@ -170,5 +176,63 @@ struct DeskSettings: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+    }
+}
+
+private struct ThemeChoice: View {
+    let theme: EditorTheme
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                preview
+                    .environment(\.colorScheme, theme.colorScheme ?? .light)
+                    .overlay {
+                        if theme == .system {
+                            preview.environment(\.colorScheme, .dark)
+                                .mask { HStack(spacing: 0) { Color.clear; Color.black } }
+                        }
+                    }
+                    .frame(height: 78)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(selected ? Color.primary : hovered ? DeskChrome.muted : DeskChrome.border,
+                                          lineWidth: selected ? 2 : 1)
+                    }
+                HStack(spacing: 4) {
+                    if selected { Image(systemName: "checkmark").imageScale(.small) }
+                    Text(theme.title).fontWeight(selected ? .semibold : .regular)
+                }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(theme.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var preview: some View {
+        HStack(spacing: 6) {
+            VStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { _ in Capsule().fill(DeskChrome.muted.opacity(0.55)).frame(height: 3) }
+                Spacer()
+            }.frame(width: 20).padding(.top, 6)
+            VStack(spacing: 0) {
+                HStack(spacing: 2) {
+                    DeskChrome.canvas.frame(width: 28)
+                    DeskChrome.inactiveTab
+                }.frame(height: 11).background(DeskChrome.tabStrip)
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().fill(DeskChrome.muted).frame(width: 32, height: 4)
+                    Capsule().fill(DeskChrome.muted.opacity(0.55)).frame(height: 3)
+                    Capsule().fill(DeskChrome.muted.opacity(0.55)).frame(height: 3).padding(.trailing, 13)
+                    Spacer(minLength: 0)
+                }.padding(8)
+            }.background(DeskChrome.canvas).clipShape(RoundedRectangle(cornerRadius: 4))
+        }.padding(8).background(DeskChrome.base).accessibilityHidden(true)
     }
 }

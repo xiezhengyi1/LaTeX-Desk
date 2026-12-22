@@ -153,7 +153,7 @@ app.whenReady().then(async ()=>{
     Menu.setApplicationMenu(null);
     if(smoke){
         fixture=fs.mkdtempSync(path.join(app.getPath('temp'),'desk-smoke-'));
-        fs.writeFileSync(path.join(fixture,'main.tex'),'\\documentclass{article}\n\\begin{document}Test $x^2$\\end{document}\n');
+        fs.writeFileSync(path.join(fixture,'main.tex'),'\\documentclass{article}\r\n\\begin{document}Test $x^2$\\end{document}\r\n');
         fs.writeFileSync(path.join(fixture,'note.md'),'# Hello\n');
         fs.writeFileSync(path.join(fixture,'fig.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220"></svg>');
         setTimeout(()=>done(1,'smoke timeout'),900000);

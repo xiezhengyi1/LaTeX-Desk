@@ -18,13 +18,13 @@ struct WritingSplitPane: View {
                         LoadingInk(lineWidths: [1], thickness: 2).frame(height: 2).allowsHitTesting(false)
                     }
                 }
-            if let file = tabs.selected?.file {
+            if workspace.singleFile == nil, let file = tabs.selected?.file {
                 filePath(file)
-                Divider()
+                DeskRule()
             }
             ZStack {
                 if tabs.items.isEmpty {
-                    Text("拖入项目文件").font(.callout).foregroundStyle(.secondary)
+                    DeskPlaceholder(symbol: "doc.badge.plus", title: "拖入项目文件")
                 }
                 ForEach(tabs.items) { tab in
                     let selected = tabs.selected == tab
@@ -49,7 +49,7 @@ struct WritingSplitPane: View {
     private var header: some View {
         HStack(spacing: 4) {
             DockGrip(pane: pane, height: DeskChrome.tabHeight(scale))
-            DeskTabStrip(items: tabs.items, selected: tabs.selected, spacing: 2,
+            DeskTabStrip(items: tabs.items, selected: tabs.selected, spacing: DeskChrome.tabSpacing,
                          select: { workspace.openTab($0, in: pane) },
                          drop: DeskTabDrop(type: WritingTabDrag.type) { providers, neighbor in
                              acceptDrop(providers, at: neighbor.map(WritingTabInsertion.before) ?? .end)
@@ -156,9 +156,7 @@ struct WritingSplitPane: View {
             if let url = tab.file, workspace.sources[url]?.isDirty == true {
                 Circle().fill(Color.primary).frame(width: 5, height: 5).accessibilityLabel("未保存")
             }
-            Button { workspace.closeTab(tab, in: pane) } label: {
-                Image(systemName: "xmark").font(.system(size: 8 * scale, weight: .medium))
-            }.foregroundStyle(.secondary).accessibilityLabel("关闭 " + name)
+            DeskTabClose(title: "关闭 " + name) { workspace.closeTab(tab, in: pane) }
         }
         .fixedSize(horizontal: true, vertical: false)
         .buttonStyle(.plain)
@@ -195,8 +193,8 @@ struct WritingSplitPane: View {
                     onTranslate: workspace.translateSelection)
                 .accessibilityIdentifier("pdf-preview")
         } else {
-            VStack(spacing: 9) {
-                if workspace.building {
+            if workspace.building {
+                VStack(spacing: 9) {
                     RoundedRectangle(cornerRadius: 4 * scale)
                         .fill(DeskChrome.canvas)
                         .overlay { RoundedRectangle(cornerRadius: 4 * scale).strokeBorder(.secondary.opacity(0.32)) }
@@ -207,20 +205,12 @@ struct WritingSplitPane: View {
                         }
                         .frame(width: 62 * scale, height: 78 * scale)
                         .accessibilityHidden(true)
-                } else {
-                    Image(systemName: "doc")
-                        .font(.system(size: 32 * scale, weight: .ultraLight))
-                        .foregroundStyle(.secondary)
+                    Text("正在生成 PDF").font(.system(size: 13 * scale, weight: .medium))
+                        .foregroundStyle(DeskChrome.muted)
                 }
-                Text(workspace.building ? "正在生成 PDF" : "编译后显示 PDF")
-                    .font(.system(size: 14 * scale))
-                    .foregroundStyle(.secondary)
-                if !workspace.building {
-                    Text("⌘S").font(.system(size: 12 * scale, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
+            } else {
+                DeskPlaceholder(symbol: "doc.richtext", title: "编译后显示 PDF", shortcut: "⌘S")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -287,7 +277,12 @@ private struct WritingFileTab: View {
             onTranslate: workspace.translateSelection,
             onForward: { workspace.forward(file, line: $0) },
             onEdit: { workspace.change($0, in: file) },
-            onLine: { if selected && workspace.selected == file { workspace.selectionLine = $0 } },
+            onLine: { line, column in
+                guard selected, workspace.selected == file else { return }
+                if workspace.selectionLine != line { workspace.selectionLine = line }
+                workspace.cursor.target = formatTarget.view as? SourceCommandResponder
+                if workspace.cursor.column != column { workspace.cursor.column = column }
+            },
             onFold: { workspace.foldedBlocks[file] = $0 },
             onFocus: { if selected { workspace.focusFile(file) } },
             visible: visible, dropTarget: dropTarget, usesTeX: usesTeX, onMarkdownMode: onMarkdownMode

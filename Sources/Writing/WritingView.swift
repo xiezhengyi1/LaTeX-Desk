@@ -12,7 +12,15 @@ struct WritingView: View {
     var windowModel: DeskWindow? = nil
     @State private var sidebarEntry = SidebarEntry.files
     @State private var rawLog = false
-    @SceneStorage("workspace.sidebar.visible") private var sidebarVisible = true
+    @SceneStorage("workspace.sidebar.visible") private var projectSidebarVisible = true
+    @State private var fileSidebarVisible = false
+    private var sidebarVisibility: Binding<Bool> {
+        workspace.singleFile == nil ? $projectSidebarVisible : $fileSidebarVisible
+    }
+    private var sidebarVisible: Bool {
+        get { sidebarVisibility.wrappedValue }
+        nonmutating set { sidebarVisibility.wrappedValue = newValue }
+    }
     @SceneStorage("workspace.sidebar.width") private var sidebarWidth = 214.0
     @SceneStorage("workspace.output.height") private var outputHeight = 175.0
     @State private var showsFileFilter = false
@@ -51,9 +59,10 @@ struct WritingView: View {
             }
         }
         .background(DeskChrome.base)
+        .navigationTitle(workspace.singleFile?.lastPathComponent ?? "LaTeX Desk")
         .frame(minWidth: workspace.folder != nil && sidebarVisible ? sidebarWidth + SidebarRail.width * interfaceScale + 570 : 670,
                minHeight: 510)
-        .focusedSceneValue(\.projectFileFilter, active && workspace.folder != nil ? filterProjectFiles : nil)
+        .focusedSceneValue(\.projectFileFilter, active && workspace.folder != nil && workspace.singleFile == nil ? filterProjectFiles : nil)
         .tint(accent)
         .preferredColorScheme(preferences.theme.colorScheme)
         .onAppear {
@@ -151,22 +160,28 @@ struct WritingView: View {
     }
 
     private var projectTitle: some View {
-        Text(workspace.folder?.lastPathComponent ?? "LaTeX Desk")
+        Text((workspace.singleFile ?? workspace.folder)?.lastPathComponent ?? "LaTeX Desk")
             .font(.system(size: 13 * interfaceScale, weight: .semibold))
             .lineLimit(1)
             .frame(maxWidth: 250)
             .fixedSize(horizontal: true, vertical: false)
-            .help(workspace.folder?.path ?? "LaTeX Desk")
+            .help((workspace.singleFile ?? workspace.folder)?.path ?? "LaTeX Desk")
             .accessibilityIdentifier("workspace-title")
     }
 
     private var projectSidebar: some View {
-        CollapsibleSidebar(sidebarVisible: $sidebarVisible, sidebarWidth: $sidebarWidth) {
-            ProjectSidebar(workspace: workspace, entry: $sidebarEntry,
-                           showsFilter: $showsFileFilter, fileFilter: $fileFilter)
+        let standalone = workspace.singleFile != nil
+        let current = standalone && sidebarEntry == .files ? SidebarEntry.outline : sidebarEntry
+        return CollapsibleSidebar(sidebarVisible: sidebarVisibility, sidebarWidth: $sidebarWidth) {
+            if standalone {
+                ProjectNavigation(workspace: workspace, entry: $sidebarEntry)
+            } else {
+                ProjectSidebar(workspace: workspace, entry: $sidebarEntry,
+                               showsFilter: $showsFileFilter, fileFilter: $fileFilter)
+            }
         } rail: {
-            SidebarRail(layout: workspace.layout, entry: sidebarVisible ? sidebarEntry : nil) { entry in
-                let close = entry == .files && sidebarVisible && sidebarEntry == .files
+            SidebarRail(layout: workspace.layout, entry: sidebarVisible ? current : nil, standalone: standalone) { entry in
+                let close = (standalone || entry == .files) && sidebarVisible && current == entry
                 sidebarEntry = entry
                 sidebarVisible = !close
             }
@@ -216,6 +231,12 @@ struct WritingView: View {
                         .accessibilityAddTraits(rawLog == full ? .isSelected : [])
                 }
                 Spacer()
+                if !result.diagnostics.isEmpty {
+                    Button { workspace.stepDiagnostic(backwards: true) } label: { Image(systemName: "chevron.up") }
+                        .help("上一条诊断  ⇧F8").accessibilityLabel("上一条诊断")
+                    Button { workspace.stepDiagnostic(backwards: false) } label: { Image(systemName: "chevron.down") }
+                        .help("下一条诊断  F8").accessibilityLabel("下一条诊断")
+                }
                 Button {
                     workspace.showLog = false
                 } label: { Image(systemName: "xmark") }
@@ -284,11 +305,11 @@ struct WritingView: View {
             }
             Spacer(minLength: 4)
             if let selected = workspace.selected, Workspace.extensions.contains(selected.pathExtension.lowercased()) {
-                Text("第 \(workspace.selectionLine) 行").monospacedDigit()
+                SourceCursorLabel(line: workspace.selectionLine, cursor: workspace.cursor)
             }
             if workspace.hasEdits { Label("\(workspace.dirtyFiles.count) 个文件未保存", systemImage: "circle.fill").lineLimit(1) }
         }
-        .deskStatus(interfaceScale, height: max(18, 20 * interfaceScale))
+        .deskStatus(interfaceScale)
     }
 }
 

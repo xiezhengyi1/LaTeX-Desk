@@ -6,6 +6,8 @@ struct ProjectNavigation: View {
     @Binding var entry: SidebarEntry
     @State private var query = ""
     @FocusState private var searchFocus: Bool
+    private var searchTitle: String { workspace.singleFile == nil ? "项目搜索" : "文件搜索" }
+    private var searchPrompt: String { workspace.singleFile == nil ? "搜索项目源码" : "搜索当前文件" }
     private var searching: Bool { entry == .search }
 
     private var outline: [NavigationHit] {
@@ -32,16 +34,16 @@ struct ProjectNavigation: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(searching ? "项目搜索" : "章节导航") {
+            PanelHeader(searching ? searchTitle : "章节导航") {
                 Button {
                     entry = searching ? .outline : .search
                 } label: { Image(systemName: searching ? "list.bullet.indent" : "magnifyingglass") }
-                .buttonStyle(.borderless).help(searching ? "显示章节导航" : "搜索项目源码")
-                .accessibilityLabel(searching ? "显示章节导航" : "搜索项目源码")
+                .buttonStyle(.borderless).help(searching ? "显示章节导航" : searchPrompt)
+                .accessibilityLabel(searching ? "显示章节导航" : searchPrompt)
             }
-            Divider()
+            DeskRule()
             if searching {
-                TextField("搜索项目源码", text: $query).focused($searchFocus).textFieldStyle(.roundedBorder)
+                TextField(searchPrompt, text: $query).focused($searchFocus).textFieldStyle(.roundedBorder)
                     .onAppear { searchFocus = true }
                     .padding(.horizontal, 8).padding(.bottom, 5)
             }

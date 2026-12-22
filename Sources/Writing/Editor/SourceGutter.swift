@@ -3,6 +3,7 @@ import AppKit
 final class SourceGutter: NSRulerView {
     private weak var editor: NSTextView?
     private weak var coordinator: SourceEditor.Coordinator?
+    private var visibleRows: [(CGRect, Int)] = []
     private var visibleFolds: [(CGRect, SourceFold)] = []
 
     init(scrollView: NSScrollView, editor: NSTextView, coordinator: SourceEditor.Coordinator) {
@@ -38,9 +39,10 @@ final class SourceGutter: NSRulerView {
     override func draw(_ dirtyRect: NSRect) {
         Monochrome.ruler.setFill()
         bounds.fill()
-        NSColor.separatorColor.setFill()
+        DeskChrome.ruleColor.setFill()
         NSRect(x: bounds.maxX - 1, y: bounds.minY, width: 1, height: bounds.height).fill()
         visibleFolds.removeAll(keepingCapacity: true)
+        visibleRows.removeAll(keepingCapacity: true)
 
         guard let editor, let coordinator,
               let layout = editor.layoutManager, let container = editor.textContainer else { return }
@@ -64,6 +66,7 @@ final class SourceGutter: NSRulerView {
             guard bounds.minY - height <= middle, bounds.maxY + height >= middle else { return }
             let hasError = coordinator.parent.errorLines.contains(line)
             if coordinator.parent.showsLineNumbers || hasError {
+                visibleRows.append((NSRect(x: 23, y: point.y, width: max(0, bounds.width - 23), height: height), line))
                 let attrs = hasError ? errorAttrs : numberAttrs
                 if hasError {
                     NSColor.systemRed.withAlphaComponent(0.10).setFill()
@@ -110,6 +113,20 @@ final class SourceGutter: NSRulerView {
         let point = convert(event.locationInWindow, from: nil)
         if let fold = visibleFolds.first(where: { $0.0.contains(point) })?.1, let editor {
             coordinator?.toggle(fold, in: editor)
+            return
         }
+        guard let editor, let coordinator, editor.isEditable, !editor.hasMarkedText(),
+              let line = visibleRows.first(where: { $0.0.contains(point) })?.1 else { return }
+        let structure = coordinator.structure
+        guard line <= structure.lineStarts.count else { return }
+        let start = structure.lineStarts[line - 1]
+        let end = line < structure.lineStarts.count ? structure.lineStarts[line] : structure.length
+        var range = NSRange(location: start, length: end - start)
+        if event.modifierFlags.contains(.shift) {
+            let text = editor.string as NSString
+            range = NSUnionRange(range, text.lineRange(for: editor.selectedRange()))
+        }
+        editor.window?.makeFirstResponder(editor)
+        editor.setSelectedRange(range)
     }
 }

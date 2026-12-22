@@ -23,34 +23,43 @@ struct ProjectSidebar: View {
 
     }
 
+    @ViewBuilder private var fileActions: some View {
+        Button {
+            showsFilter.toggle()
+        } label: { Label("筛选项目文件", systemImage: "line.3.horizontal.decrease") }
+            .help("按文件名或类型筛选（⇧⌘F）").accessibilityLabel("筛选项目文件")
+        Menu {
+            if let root = workspace.folder {
+                CreateProjectItems(directory: root, name: { naming = $0 })
+            }
+        } label: { Label("新建", systemImage: "plus").font(.system(size: 11 * interfaceScale)) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(workspace.folder == nil).help("新建项目文件或文件夹").accessibilityLabel("新建项目文件或文件夹")
+        Button { workspace.refreshFiles() } label: {
+            Label("刷新文件列表", systemImage: "arrow.clockwise").font(.system(size: 11 * interfaceScale))
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help("刷新文件列表")
+        .accessibilityLabel("刷新文件列表")
+    }
+
     private var files: some View {
         VStack(spacing: 0) {
             PanelHeader("项目文件") {
-                Button {
-                    showsFilter.toggle()
-                } label: { Image(systemName: "line.3.horizontal.decrease") }
-                    .help("按文件名或类型筛选（⇧⌘F）").accessibilityLabel("筛选项目文件")
-                Menu {
-                    if let root = workspace.folder {
-                        CreateProjectItems(directory: root, name: { naming = $0 })
-                    }
-                } label: { Image(systemName: "plus").font(.system(size: 11 * interfaceScale)) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .disabled(workspace.folder == nil).help("新建项目文件或文件夹").accessibilityLabel("新建项目文件或文件夹")
-                Button { workspace.refreshFiles() } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 11 * interfaceScale))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7 * interfaceScale) { fileActions }.labelStyle(.iconOnly)
+                    Menu { fileActions } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .help("项目文件操作").accessibilityLabel("项目文件操作")
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("刷新文件列表")
-                .accessibilityLabel("刷新文件列表")
             }
             .contextMenu {
                 if let root = workspace.folder {
                     ProjectCreateMenu(directory: root, workspace: workspace, name: { naming = $0 })
                 }
             }
-            Divider()
+            DeskRule()
 
             if showsFilter {
                 HStack(spacing: 5) {

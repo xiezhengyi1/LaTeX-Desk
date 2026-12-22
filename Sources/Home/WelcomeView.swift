@@ -102,7 +102,7 @@ struct WelcomeView: View {
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
         }
-        .background(Color(nsColor: .textBackgroundColor).opacity(departing ? 0 : 1))
+        .background(DeskChrome.canvas.opacity(departing ? 0 : 1))
         .onAppear(perform: refreshRecents)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshRecents()

@@ -65,11 +65,11 @@ struct TranslationPane: View {
             if showsHeader {
                 HStack {
                     if docked { DockGrip(pane: .translation) }
-                    Text("翻译").fontWeight(.semibold)
+                    Text("翻译").fontWeight(.medium)
                     if docked { Spacer().frame(maxHeight: .infinity).modifier(DockGrabRegion(pane: .translation)) } else { Spacer() }
                 }.deskHeader(interfaceScale)
                     .modifier(PaneHeaderMenu(pane: .translation))
-                Divider()
+                DeskRule()
             }
             VStack(spacing: 0) {
                 if model.busy {
@@ -78,15 +78,16 @@ struct TranslationPane: View {
                     Text(verbatim: model.error).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 }
-                ScrollView {
-                    Group {
-                        if !model.output.isEmpty {
-                            Text(verbatim: model.output).textSelection(.enabled)
-                        } else if !model.busy && model.error.isEmpty {
-                            Text("选中源码或 PDF 中的文字，按 ⌘T 翻译。").foregroundStyle(.secondary)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if model.output.isEmpty && !model.busy && model.error.isEmpty {
+                    DeskPlaceholder(symbol: "character.bubble", title: "翻译所选文字",
+                                    hint: showsHeader ? "在 PDF 中选择文字" : "在源码或 PDF 中选择文字", shortcut: "⌘T")
+                } else {
+                    ScrollView {
+                        Text(verbatim: model.output).textSelection(.enabled)
+                            .lineSpacing(4 * interfaceScale)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }.animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.busy)
         }.background(DeskChrome.canvas)
     }

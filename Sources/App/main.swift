@@ -7,12 +7,35 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
   var allWorkspaces: [Workspace] { DeskWindows.shared.windows.flatMap { $0.tabs.map(\.workspace) } }
   let preferences = EditorPreferences()
 
+  var openWindow: OpenWindowAction?
+
+  // Finder can deliver several files in a single event, including before any window exists.
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard let openWindow else { return }
+    func create(_ request: WorkspaceWindowRequest) { openWindow(id: "workspace", value: request) }
+    for url in urls where url.isFileURL {
+      if let active = DeskWindows.shared.active {
+        active.openDocument(url, external: true, newWindow: create)
+      } else {
+        create(WorkspaceWindowRequest(url))
+      }
+    }
+  }
+
   private var formatKeys: Any?
   func applicationWillFinishLaunching(_ notification: Notification) {
     formatKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
       if let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
          let files = window.firstResponder as? ProjectFileTable, files.handleShortcut(event) { return nil }
+      if let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+         let editor = window.firstResponder as? SourceCommandResponder, editor.handleSourceKey(event) { return nil }
       let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      if event.keyCode == 100, flags.isEmpty || flags == .shift,
+         let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+         let workspace = DeskWindows.shared.writingWorkspace(for: window), workspace.result != nil, !workspace.building {
+        workspace.stepDiagnostic(backwards: flags == .shift)
+        return nil
+      }
       if flags == .command, event.charactersIgnoringModifiers == "\r",
          let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
          MarkdownWebView.focused(in: window)?.finishFormula() == true { return nil }
@@ -30,7 +53,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
         if flags.contains(.shift), history.canRedo { history.redo(); return nil }
         if !flags.contains(.shift), history.canUndo { history.undo(); return nil }
       }
-      if let model = DeskWindows.shared.active, model.nativeWindow === event.window, model.tabs.count > 1,
+      if let model = DeskWindows.shared.active, model.nativeWindow === event.window, model.nativeWindow?.attachedSheet == nil, model.tabs.count > 1,
          event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
          event.charactersIgnoringModifiers?.lowercased() == "w" {
         model.close(model.current)
@@ -43,7 +66,8 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
            (window.firstResponder as? MarkdownModeResponder)?.selectMarkdownMode(mode) == true { return nil }
       }
       guard
-        let editor = (event.window ?? NSApp.keyWindow)?.firstResponder as? TeXFormattingResponder,
+        let window = event.window ?? NSApp.keyWindow, window.attachedSheet == nil,
+        let editor = window.firstResponder as? TeXFormattingResponder,
         (editor as? NSObject)?.responds(to: #selector(TeXFormattingResponder.applyTeXFormat(_:))) == true,
         let action = TeXFormat.shortcut(for: event)
       else { return event }
@@ -77,11 +101,16 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
 
 struct LaTeXDesk: App {
   @NSApplicationDelegateAdaptor(DeskDelegate.self) private var delegate
+  @Environment(\.openWindow) private var openWindow
 
   var body: some Scene {
-    WindowGroup("LaTeX Desk", id: "workspace") {
-      WorkspaceTabs(preferences: delegate.preferences)
+    // Leave file events to the delegate in every group. Otherwise SwiftUI may
+    // also create an empty detached pane for each URL in the batch.
+    let _ = delegate.openWindow = openWindow
+    WindowGroup("LaTeX Desk", id: "workspace", for: WorkspaceWindowRequest.self) { $request in
+      WorkspaceTabs(request: request, preferences: delegate.preferences)
     }
+    .handlesExternalEvents(matching: [])
     .defaultSize(width: 1220, height: 790)
     .windowToolbarStyle(.unifiedCompact(showsTitle: false))
     .commands {
@@ -121,7 +150,9 @@ struct LaTeXDesk: App {
         ReadingPaneWindow(tab: tab, navigation: tab.navigation, pane: pane)
           .environment(\.interfaceScale, delegate.preferences.interfaceScale)
       }
-    }.defaultSize(width: pane == .pdf ? 720 : 360, height: 640)
+    }
+    .handlesExternalEvents(matching: [])
+    .defaultSize(width: pane == .pdf ? 720 : 360, height: 640)
   }
   private func detached(_ pane: DeskPane) -> some Scene {
     WindowGroup(pane.title, id: pane.rawValue, for: UUID.self) { $id in
@@ -129,6 +160,7 @@ struct LaTeXDesk: App {
         WritingPaneWindow(pane: pane, navigation: tab.navigation, workspace: tab.workspace, preferences: delegate.preferences)
       }
     }
+    .handlesExternalEvents(matching: [])
   }
 
 }

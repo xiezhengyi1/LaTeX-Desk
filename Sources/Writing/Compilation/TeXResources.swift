@@ -6,7 +6,7 @@ enum TeXResources {
     static let name = "texlive-v33.zip"
     static let archive = folder.appendingPathComponent(name)
     static var release: URL {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.61"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.62"
         return URL(string: "https://github.com/xiezhengyi1/LaTeX-Desk/releases/download/v\(version)/")!
     }
 

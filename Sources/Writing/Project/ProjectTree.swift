@@ -41,7 +41,8 @@ enum ProjectTree {
         }
     }
 
-    static func read(_ directory: URL) -> [ProjectItem] {
+    static func read(_ directory: URL, only file: URL? = nil) -> [ProjectItem] {
+        if let file { return [ProjectItem(url: file, children: nil)] }
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isRegularFileKey, .isSymbolicLinkKey]
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles

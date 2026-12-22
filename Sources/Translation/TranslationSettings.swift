@@ -56,7 +56,7 @@ struct TranslationSettings: View {
                 .padding(.horizontal, 22).padding(.vertical, 16)
             }
             .accessibilityIdentifier("translation-configuration")
-            Divider()
+            DeskRule()
             footer
         }
         .task(id: credentialLocation) {
@@ -136,7 +136,7 @@ struct TranslationSettings: View {
             .lineLimit(1).truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .background(DeskChrome.tabStrip, in: RoundedRectangle(cornerRadius: DeskChrome.controlRadius))
             .help(path)
             .accessibilityValue(path)
     }
@@ -244,8 +244,8 @@ struct TranslationSettings: View {
                 Button { save() } label: {
                     Text("保存").fontWeight(.semibold)
                         .padding(.horizontal, 17).padding(.vertical, 6)
-                        .foregroundStyle(Color(nsColor: .selectedMenuItemTextColor))
-                        .background(Color.accentColor, in: Capsule())
+                        .foregroundStyle(DeskChrome.canvas)
+                        .background(Color.primary, in: RoundedRectangle(cornerRadius: DeskChrome.controlRadius))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.defaultAction).accessibilityIdentifier("translation-save")

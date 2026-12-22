@@ -2,24 +2,24 @@ import AppKit
 import SwiftUI
 
 enum TeXFormat: String, CaseIterable, Identifiable {
-    case bold, italic, section, subsection, bullets, numbers, subsubsection, monospace, inlineMath, displayMath
+    case bold, italic, underline, section, subsection, bullets, numbers, subsubsection, monospace, inlineMath, displayMath
     var id: Self { self }
     var title: String {
         switch self {
-        case .bold: "加粗"; case .italic: "斜体"; case .section: "节标题"; case .subsection: "小节标题"
+        case .underline: "下划线"; case .bold: "加粗"; case .italic: "斜体"; case .section: "节标题"; case .subsection: "小节标题"
         case .bullets: "无序列表"; case .numbers: "有序列表"; case .subsubsection: "三级标题"
         case .monospace: "等宽文字"; case .inlineMath: "行内公式"; case .displayMath: "独立公式"
         }
     }
     var key: KeyEquivalent {
         switch self {
-        case .bold: "b"; case .italic: "i"; case .section: "1"; case .subsection: "2"; case .subsubsection: "3"
+        case .underline: "u"; case .bold: "b"; case .italic: "i"; case .section: "1"; case .subsection: "2"; case .subsubsection: "3"
         case .bullets: "u"; case .numbers: "o"; case .monospace: "k"; case .inlineMath: "m"; case .displayMath: "d"
         }
     }
     var modifiers: EventModifiers {
         switch self {
-        case .bold,.italic,.section,.subsection,.subsubsection: .command
+        case .bold,.italic,.underline,.section,.subsection,.subsubsection: .command
         case .bullets,.numbers: [.shift,.command]
         default: [.control,.command]
         }
@@ -42,6 +42,7 @@ enum TeXFormat: String, CaseIterable, Identifiable {
     }
     @ViewBuilder var toolbarLabel: some View {
         switch self {
+        case .underline: Image(systemName: "underline")
         case .bold: Image(systemName: "bold")
         case .italic: Image(systemName: "italic")
         case .section: Text("H1")
@@ -58,11 +59,7 @@ enum TeXFormat: String, CaseIterable, Identifiable {
     var isHeading: Bool { [.section, .subsection, .subsubsection].contains(self) }
     var isList: Bool { self == .bullets || self == .numbers }
 
-    struct Edit {
-        let range: NSRange
-        let text: String
-        let selection: NSRange
-    }
+    typealias Edit = SourceEdit
 
     func edit(in source: NSString, range: NSRange) -> Edit {
         let selected = source.substring(with: range)
@@ -74,6 +71,7 @@ enum TeXFormat: String, CaseIterable, Identifiable {
         var body = selected.isEmpty ? placeholder : selected
         var head: String, tail: String
         switch self {
+        case .underline: (head,tail) = ("\\underline{","}")
         case .bold: (head,tail) = ("\\textbf{","}")
         case .italic: (head,tail) = ("\\textit{","}")
         case .monospace: (head,tail) = ("\\texttt{","}")
@@ -87,7 +85,21 @@ enum TeXFormat: String, CaseIterable, Identifiable {
             (head,tail) = ("\\begin{" + name + "}" + newline + "  \\item ", newline + "\\end{" + name + "}")
         }
 
-        if [.bold, .italic, .monospace, .inlineMath].contains(self), range.length > 0 {
+        if isHeading, NSMaxRange(range) < source.length, source.character(at: NSMaxRange(range)) == 125 {
+            for level in [Self.section, .subsection, .subsubsection] {
+                let prefix = "\\" + level.rawValue + "{"
+                let n = prefix.utf16.count
+                guard range.location >= n else { continue }
+                let start = range.location - n
+                guard source.substring(with: NSRange(location: start, length: n)) == prefix,
+                      SourceStructure.argumentRange(in: source, after: range.location - 1, limit: source.length) == range else { continue }
+                let newHead = self == level ? "" : head
+                return Edit(range: NSRange(location: start, length: n + range.length + 1),
+                            text: newHead + selected + (self == level ? "" : "}"),
+                            selection: NSRange(location: start + newHead.utf16.count, length: range.length))
+            }
+        }
+        if [.bold, .italic, .underline, .monospace, .inlineMath].contains(self), range.length > 0 {
             // A second press on the selected contents removes the surrounding markup.
             let h = (head as NSString).length, t = (tail as NSString).length
             if range.location >= h, NSMaxRange(range) + t <= source.length,
@@ -113,14 +125,7 @@ enum TeXFormat: String, CaseIterable, Identifiable {
         guard !view.hasMarkedText(), view.isEditable else { return }
         view.window?.makeFirstResponder(view)
         let edit = edit(in: view.string as NSString, range: view.selectedRange())
-        guard view.shouldChangeText(in: edit.range, replacementString: edit.text) else { return }
-        view.breakUndoCoalescing()
-        view.replaceCharacters(in: edit.range, with: edit.text)
-        view.didChangeText()
-        view.setSelectedRange(edit.selection)
-        view.scrollRangeToVisible(edit.selection)
-        view.undoManager?.setActionName(title)
-        view.breakUndoCoalescing()
+        view.applySourceEdit(edit, title: title)
     }
 }
 
@@ -138,9 +143,10 @@ private struct HoveredFormatAnchor: PreferenceKey {
 struct FormatBar: View {
     @Environment(\.interfaceScale) private var interfaceScale
     @State private var hovered: TeXFormat?
+    @State private var commentHovered = false
     let target: FormatTarget
     private let actions: [TeXFormat] = [
-        .bold, .italic, .section, .subsection, .subsubsection,
+        .bold, .italic, .underline, .section, .subsection, .subsubsection,
         .bullets, .numbers, .monospace, .inlineMath, .displayMath
     ]
 
@@ -148,42 +154,60 @@ struct FormatBar: View {
         let scale = interfaceScale
         let width = EditorToolStrip.controlWidth(scale)
         let height = EditorToolStrip.controlHeight(scale)
-        ScrollView(.horizontal) {
-            HStack(spacing: EditorToolStrip.gap(scale)) {
-                ForEach(actions) { action in
+        HStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: EditorToolStrip.gap(scale)) {
                     Button {
-                        if let view = target.view { action.apply(to: view) }
+                        (target.view as? SourceCommandResponder)?.performSourceCommand(.line(.comment))
                     } label: {
-                        action.toolbarLabel
-                            .font(.system(size: action.isHeading || action == .monospace ? EditorToolStrip.font(scale) : EditorToolStrip.glyph(scale),
-                                          weight: .medium))
+                        Text("%").font(.system(size: EditorToolStrip.font(scale), weight: .medium))
                             .frame(width: width, height: height)
-                            .background(hovered == action ? Color.primary.opacity(0.09) : .clear,
+                            .background(commentHovered ? DeskChrome.hover : .clear,
                                         in: RoundedRectangle(cornerRadius: EditorToolStrip.radius(scale)))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(action.title)
-                    .accessibilityHint(Text(verbatim: action.hint))
-                    .onHover { inside in
-                        if inside { hovered = action }
-                        else if hovered == action { hovered = nil }
-                    }
-                    .anchorPreference(key: HoveredFormatAnchor.self, value: .bounds) {
-                        hovered == action ? $0 : nil
+                    .onHover { commentHovered = $0 }
+                    .buttonStyle(.plain).help("切换行注释  ⌘/").accessibilityLabel("切换行注释")
+                    ForEach(actions) { action in
+                        if [.bold, .section, .bullets, .monospace].contains(action) {
+                            Rectangle().fill(DeskChrome.rule).frame(width: 1, height: height * 0.66)
+                                .padding(.horizontal, EditorToolStrip.gap(scale))
+                        }
+                        Button {
+                            if let view = target.view { action.apply(to: view) }
+                        } label: {
+                            action.toolbarLabel
+                                .font(.system(size: action.isHeading || action == .monospace ? EditorToolStrip.font(scale) : EditorToolStrip.glyph(scale),
+                                              weight: .medium))
+                                .frame(width: width, height: height)
+                                .background(hovered == action ? DeskChrome.hover : .clear,
+                                            in: RoundedRectangle(cornerRadius: EditorToolStrip.radius(scale)))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(action.title)
+                        .accessibilityHint(Text(verbatim: action.hint))
+                        .onHover { inside in
+                            if inside { hovered = action }
+                            else if hovered == action { hovered = nil }
+                        }
+                        .anchorPreference(key: HoveredFormatAnchor.self, value: .bounds) {
+                            hovered == action ? $0 : nil
+                        }
                     }
                 }
+                .padding(.horizontal, EditorToolStrip.inset(scale))
+                .frame(height: EditorToolStrip.height(scale))
             }
-            .padding(.horizontal, EditorToolStrip.inset(scale))
-            .frame(height: EditorToolStrip.height(scale))
+            .scrollIndicators(.hidden)
+            SourceCommandMenu(target: target).frame(width: width, height: height).padding(.trailing, 4)
         }
-        .scrollIndicators(.hidden)
         .frame(height: EditorToolStrip.height(scale))
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(size: EditorToolStrip.font(scale)))
         .imageScale(.medium)
         .background(DeskChrome.canvas)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.14)).frame(height: 1) }
+        .overlay(alignment: .bottom) { DeskRule() }
         .overlayPreferenceValue(HoveredFormatAnchor.self) { anchor in
             if let hovered, let anchor {
                 GeometryReader { bar in
@@ -195,7 +219,7 @@ struct FormatBar: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(DeskChrome.canvas, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.14)) }
+                        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(DeskChrome.rule) }
                         .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                         .visualEffect { label, geometry in
                             let x = min(button.midX - geometry.size.width / 2, width - geometry.size.width - 3)

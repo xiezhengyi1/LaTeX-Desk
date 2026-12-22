@@ -26,6 +26,17 @@ final class DeskTab: Identifiable {
   }
 }
 
+// A distinct identity per open action keeps repeated opens out of existing windows.
+struct WorkspaceWindowRequest: Codable, Hashable {
+  let id: UUID
+  let url: URL
+
+  init(_ url: URL) {
+    self.id = UUID()
+    self.url = url
+  }
+}
+
 @MainActor
 final class DeskWindow: ObservableObject {
   @Published private(set) var tabs: [DeskTab]
@@ -43,6 +54,18 @@ final class DeskWindow: ObservableObject {
     let home = DeskTab(libraryDirectory: libraryDirectory)
     tabs = [home]; selected = home.id
   }
+  func openDocument(_ url: URL, external: Bool = false, newWindow: (WorkspaceWindowRequest) -> Void) {
+    let home = current.navigation.screen == .home && current.workspace.folder == nil
+      && !current.workspace.openingProject
+    if url.isFileURL && !url.hasDirectoryPath && url.pathExtension.lowercased() == "tex" {
+      if !external && home && tabs.count == 1 { current.workspace.open(url) }
+      else { newWindow(WorkspaceWindowRequest(url)) }
+    } else {
+      let tab = external && !home ? add(.home) : current
+      tab.workspace.open(url)
+    }
+  }
+
   @discardableResult func add(_ mode: DeskScreen) -> DeskTab {
     if mode == .reading { return showLibrary() }
     let tab = DeskTab(libraryDirectory: libraryDirectory)
@@ -194,6 +217,7 @@ struct WindowRegistration: NSViewRepresentable {
 
 struct WorkspaceTabs: View {
   @StateObject private var model = DeskWindow()
+  let request: WorkspaceWindowRequest?
   @ObservedObject var preferences: EditorPreferences
   var body: some View {
       ZStack {
@@ -207,9 +231,8 @@ struct WorkspaceTabs: View {
       }.onChange(of: model.selected) { _, _ in model.nativeWindow?.makeFirstResponder(nil) }
     .preferredColorScheme(preferences.theme.colorScheme)
     .background(WindowRegistration(model: model))
-    .onOpenURL { url in
-      let tab = model.current.navigation.screen == .home ? model.current : model.add(.home)
-      tab.workspace.open(url)
+    .onChange(of: request, initial: true) { _, request in
+      if let request { model.current.workspace.open(request.url) }
     }
   }
 }
@@ -228,7 +251,7 @@ struct ReadingTabs: View {
         .accessibilityAddTraits(model.selected == libraryTab.id ? .isSelected : [])
         .accessibilityIdentifier("reading-library-tab")
       Divider().frame(height: 17 * scale)
-      DeskTabStrip(items: model.paperTabs, selected: model.selected, spacing: 3,
+      DeskTabStrip(items: model.paperTabs, selected: model.selected, spacing: DeskChrome.tabSpacing,
                    select: { model.selected = $0.id }) { tab in
         DeskTabButton(tab: tab, model: model, navigation: tab.navigation, workspace: tab.workspace)
       } entry: { tab in
@@ -279,11 +302,11 @@ private struct DeskTabButton: View {
     HStack(spacing: 6) {
       Button { model.selected = tab.id } label: {
         TabLabel(navigation: navigation, workspace: workspace)
-          .lineLimit(1).frame(maxWidth: 190).fixedSize(horizontal: true, vertical: false)
+          .lineLimit(1).frame(maxWidth: 230 * scale).fixedSize(horizontal: true, vertical: false)
           .contentShape(Rectangle())
 
       }.accessibilityAddTraits(model.selected == tab.id ? .isSelected : [])
-      Button { model.close(tab) } label: { Image(systemName: "xmark").imageScale(.small) }.help("关闭标签页").accessibilityLabel("关闭标签页")
+      DeskTabClose(title: "关闭标签页") { model.close(tab) }
     }.buttonStyle(.plain)
       .deskTab(active: model.selected == tab.id, scale: scale)
   }

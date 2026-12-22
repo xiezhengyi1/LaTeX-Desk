@@ -18,13 +18,14 @@ struct ApplicationShell: View {
   @Environment(\.dismissWindow) private var dismissWindow
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.deskTabActive) private var active
+  @Environment(\.openWindow) private var openWindow
   let windowModel: DeskWindow
   @State private var showHome = false
   @State private var departing = false
   var body: some View {
     ZStack {
       switch navigation.screen {
-      case .home: Color(nsColor: .textBackgroundColor)
+      case .home: DeskChrome.canvas
       case .writing: WritingView(workspace: workspace, preferences: preferences, windowModel: windowModel)
       case .reading:
         if let tab = windowModel.libraryTab {
@@ -35,17 +36,17 @@ struct ApplicationShell: View {
         WelcomeView(
           choosing: workspace.choosingFile, opening: workspace.openingProject, departing: departing,
           openFolder: { workspace.showOpen(.folder) },
-          enterWriting: { switchMode(.writing) }, enterReading: { switchMode(.reading) }, openProject: workspace.open
+          enterWriting: { switchMode(.writing) }, enterReading: { switchMode(.reading) }, openProject: openDocument
         )
         .allowsHitTesting(!departing && !workspace.openingProject)
-        .background(Color(nsColor: .textBackgroundColor).opacity(departing ? 0 : 1))
+        .background(DeskChrome.canvas.opacity(departing ? 0 : 1))
       }
     }
     .frame(minWidth: 690, minHeight: 510)
     .font(.system(size: NSFont.systemFontSize * preferences.interfaceScale))
     .environment(\.interfaceScale, preferences.interfaceScale)
     .tint(.primary)
-    .toolbarBackground(navigation.screen == .home ? Color(nsColor: .textBackgroundColor) : DeskChrome.base,
+    .toolbarBackground(navigation.screen == .home ? DeskChrome.canvas : DeskChrome.base,
                        for: .windowToolbar)
     .preferredColorScheme(preferences.theme.colorScheme)
     .onChange(of: preferences.theme, initial: true) { _, theme in
@@ -105,9 +106,16 @@ struct ApplicationShell: View {
         : ["tex", "md", "markdown"].compactMap { UTType(filenameExtension: $0) },
       allowsMultipleSelection: false
     ) { selection in
-      workspace.completeOpen(selection)
-      if case .failure(let error) = selection, (error as NSError).code == NSUserCancelledError {
-        windowModel.cancelProjectPicker(workspace)
+      switch selection {
+      case .success(let urls):
+        if let url = urls.first { openDocument(url) }
+      case .failure(let error):
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+          windowModel.cancelProjectPicker(workspace)
+        } else {
+          workspace.alert = error.localizedDescription
+        }
       }
     }
     .alert(
@@ -122,6 +130,10 @@ struct ApplicationShell: View {
       Text(workspace.alert ?? "")
     }
   }
+  private func openDocument(_ url: URL) {
+    windowModel.openDocument(url) { openWindow(id: "workspace", value: $0) }
+  }
+
   private func switchMode(_ screen: DeskScreen) {
     if screen == .reading || (navigation.screen != .home && screen != navigation.screen) {
       windowModel.switchTo(screen)

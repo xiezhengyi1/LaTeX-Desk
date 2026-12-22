@@ -95,7 +95,12 @@ body {
 #document[data-mode="source"] .top-bar-inner { display: none; }
 #document .milkdown .top-bar-inner { gap: var(--tool-gap); }
 #document .milkdown .milkdown-top-bar .top-bar-item { width: var(--tool-control); }
-#document .milkdown .milkdown-top-bar .top-bar-item:hover { background: transparent; }
+#document .milkdown .desk-editor-toolbar :is(.top-bar-item, .top-bar-heading-button, .desk-tool-button):hover:not(:disabled) {
+  background: var(--tool-hover);
+}
+#document .milkdown .desk-editor-toolbar .desk-markdown-modes [aria-pressed="true"] {
+  background: var(--tool-active);
+}
 #document .milkdown .desk-editor-toolbar .desk-markdown-modes [aria-pressed="true"],
 #document .milkdown .desk-editor-toolbar .top-bar-heading-button[data-heading="true"] { font-weight: 700; }
 #document .milkdown .milkdown-top-bar .top-bar-heading-selector { padding: 0; }

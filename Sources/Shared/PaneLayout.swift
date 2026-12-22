@@ -313,12 +313,13 @@ final class DockHandle: NSView {
 
 struct DockGrip: View {
     let pane: DeskPane
-    var height: CGFloat = 32
+    var height: CGFloat? = nil
+    @Environment(\.interfaceScale) private var scale
     @Environment(\.dockDrag) private var drag
     @Environment(\.dockCoordinates) private var coordinates
     var body: some View {
         if let drag, let coordinates {
-            NativeGrip(pane: pane, coordinates: coordinates, drag: drag).frame(width: 20, height: height)
+            NativeGrip(pane: pane, coordinates: coordinates, drag: drag).frame(width: 20, height: height ?? DeskChrome.tabHeight(scale))
         }
     }
 }

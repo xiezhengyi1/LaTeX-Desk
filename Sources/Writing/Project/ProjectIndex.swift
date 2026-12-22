@@ -79,8 +79,8 @@ actor ProjectMonitor {
     private var index: [URL: IndexedSource] = [:]
     private var treePaths: Set<URL> = []
 
-    func poll(_ root: URL, editable: Set<String>) -> (items: [ProjectItem]?, changes: Set<URL>, index: [URL: IndexedSource], first: Bool) {
-        let items = ProjectTree.read(root)
+    func poll(_ root: URL, only file: URL? = nil, editable: Set<String>) -> (items: [ProjectItem]?, changes: Set<URL>, index: [URL: IndexedSource], first: Bool) {
+        let items = ProjectTree.read(root, only: file)
         let files = items.flatMap(\.fileURLs)
         func paths(_ items: [ProjectItem]) -> [URL] {
             items.flatMap { [$0.url] + paths($0.children ?? []) }

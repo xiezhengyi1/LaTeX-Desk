@@ -13,7 +13,7 @@ struct SourceEditor: NSViewRepresentable {
     let onTranslate: (String) -> Void
     let onForward: (Int) -> Void
     let onEdit: (String) -> Void
-    let onLine: (Int) -> Void
+    let onLine: (Int, Int) -> Void
     let onFold: (Set<SourceFold.ID>) -> Void
     let onFocus: () -> Void
     let visible: Bool
@@ -78,7 +78,17 @@ struct SourceEditor: NSViewRepresentable {
             guard let coordinator, let editor else { return false }
             return coordinator.toggleCurrentFold(in: editor)
         }
-        editor.onFocus = { [weak coordinator] in coordinator?.parent.onFocus() }
+        editor.onFocus = { [weak coordinator, weak editor] in
+            guard let editor, let coordinator, coordinator.parent.visible else { return }
+            coordinator.parent.onFocus()
+            coordinator.reportLine(editor, force: true)
+        }
+        editor.onExpandAll = { [weak coordinator, weak editor] in
+            if let editor { coordinator?.expandAll(in: editor) }
+        }
+        editor.onGo = { [weak coordinator, weak editor] in
+            if let editor { coordinator?.goToLine(in: editor) }
+        }
         editor.keyCandidates = { [weak coordinator] cite in coordinator?.parent.completions(cite) ?? [] }
         editor.translate = { [weak coordinator] in coordinator?.parent.onTranslate($0) }
         if usesTeX {
@@ -94,6 +104,10 @@ struct SourceEditor: NSViewRepresentable {
         coordinator.gutter = gutter
         coordinator.applyFont(to: editor)
         coordinator.highlight(editor)
+        DispatchQueue.main.async { [weak editor, weak coordinator] in
+            guard let editor, let coordinator, coordinator.parent.visible else { return }
+            coordinator.reportLine(editor, force: true)
+        }
         return scroll
     }
 
@@ -113,11 +127,17 @@ struct SourceEditor: NSViewRepresentable {
                 window.makeFirstResponder(nil)
             }
         }
+        if visible && !old.visible {
+            DispatchQueue.main.async { [weak coordinator, weak editor] in
+                if let editor, let coordinator, coordinator.parent.visible { coordinator.reportLine(editor, force: true) }
+            }
+        }
         if editor.string != source {
             editor.clearPDFTranslation()
             coordinator.updating = true
             coordinator.refreshStructure(source)
             editor.string = source
+            coordinator.history.removeAllActions()
             coordinator.applyFont(to: editor)
             coordinator.refreshLayout(in: editor)
             coordinator.highlight(editor)
@@ -145,6 +165,9 @@ struct SourceEditor: NSViewRepresentable {
         private var hiddenRanges: [NSRange]
         private var pendingHighlight: DispatchWorkItem?
         private var lastLine = 1
+        private var lastColumn = 1
+        let history = UndoManager()
+        func undoManager(for view: NSTextView) -> UndoManager? { history }
 
         init(_ parent: SourceEditor) {
             self.parent = parent
@@ -238,11 +261,58 @@ struct SourceEditor: NSViewRepresentable {
             return limit
         }
 
-        private func reportLine(_ editor: NSTextView) {
-            let line = structure.sourceLine(at: editor.selectedRange().location)
-            guard line != lastLine else { return }
+        func reportLine(_ editor: NSTextView, force: Bool = false) {
+            let position = editor.selectedRange().location
+            guard position <= structure.length else { return }
+            let line = structure.sourceLine(at: position)
+            let start = structure.lineStarts[line - 1]
+            let text = editor.string as NSString
+            guard position <= text.length else { return }
+            let column = text.substring(with: NSRange(location: start, length: position - start)).count + 1
+            guard force || line != lastLine || column != lastColumn else { return }
             lastLine = line
-            parent.onLine(line)
+            lastColumn = column
+            parent.onLine(line, column)
+        }
+
+        func expandAll(in editor: NSTextView) {
+            guard !collapsed.isEmpty else { return }
+            collapsed.removeAll()
+            hiddenRanges.removeAll()
+            parent.onFold(collapsed)
+            refreshLayout(in: editor)
+            highlight(editor)
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
+
+        func goToLine(in editor: NSTextView) {
+            guard let window = editor.window, window.attachedSheet == nil else { return }
+            let alert = NSAlert()
+            alert.messageText = "跳转到行或列"
+            alert.informativeText = "共 \(structure.lineStarts.count) 行。输入行号，或输入行号和列号（例如 12:5）。"
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 275, height: 26))
+            field.stringValue = String(structure.sourceLine(at: editor.selectedRange().location))
+            alert.accessoryView = field
+            alert.addButton(withTitle: "跳转")
+            alert.addButton(withTitle: "取消")
+            alert.window.initialFirstResponder = field
+            alert.beginSheetModal(for: window) { [weak self, weak editor] response in
+                guard let self, let editor, self.parent.visible else { return }
+                editor.window?.makeFirstResponder(editor)
+                guard response == .alertFirstButtonReturn else { return }
+                let parts = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "：", with: ":").components(separatedBy: ":")
+                guard parts.count <= 2, let line = Int(parts[0]), (1...self.structure.lineStarts.count).contains(line),
+                      let column = Int(parts.count == 2 ? parts[1] : "1"), column > 0 else { NSSound.beep(); return }
+                let text = editor.string as NSString
+                let start = self.structure.lineStarts[line - 1]
+                var end = 0
+                text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
+                let row = text.substring(with: NSRange(location: start, length: end - start))
+                let offset = start + row.prefix(column - 1).utf16.count
+                self.reveal(line: line, selection: NSRange(location: offset, length: 0), caretOnly: true,
+                            sentence: nil, in: editor)
+            }
         }
 
         func refreshStructure(_ source: String) {
@@ -296,11 +366,16 @@ struct SourceEditor: NSViewRepresentable {
         }
 
         func jump(to target: LineJump, in editor: NSTextView) {
-            let index = min(max(0, target.line - 1), structure.lineStarts.count - 1)
+            reveal(line: target.line, selection: target.selection, caretOnly: target.caretOnly,
+                   sentence: target.renderedSentence, in: editor)
+        }
+
+        private func reveal(line: Int, selection requested: NSRange?, caretOnly: Bool, sentence: String?, in editor: NSTextView) {
+            let index = min(max(0, line - 1), structure.lineStarts.count - 1)
             let start = structure.lineStarts[index]
-            let selection = target.selection.flatMap { NSMaxRange($0) <= structure.length ? $0 : nil }
+            let selection = requested.flatMap { NSMaxRange($0) <= structure.length ? $0 : nil }
             let enclosing = structure.folds.filter { fold in
-                if let selection { return NSIntersectionRange(fold.body, selection).length > 0 }
+                if let selection, selection.length > 0 { return NSIntersectionRange(fold.body, selection).length > 0 }
                 return NSLocationInRange(start, fold.body)
             }
             let before = collapsed
@@ -314,10 +389,10 @@ struct SourceEditor: NSViewRepresentable {
             let end = index + 1 < structure.lineStarts.count
                 ? endOfLine(before: structure.lineStarts[index + 1], in: editor.string as NSString)
                 : structure.length
-            let range = selection ?? NSRange(location: start, length: target.caretOnly ? 0 : max(0, end - start))
+            let range = selection ?? NSRange(location: start, length: caretOnly ? 0 : max(0, end - start))
             if let window = editor.window, window.isKeyWindow { window.makeFirstResponder(editor) }
             editor.setSelectedRange(range)
-            (editor as? EditorTextView)?.associatePDFSentence(target.renderedSentence, with: range)
+            (editor as? EditorTextView)?.associatePDFSentence(sentence, with: range)
             editor.scrollRangeToVisible(range)
             reportLine(editor)
         }
@@ -376,7 +451,7 @@ struct SourceEditor: NSViewRepresentable {
 
 protocol MarkdownModeResponder: AnyObject { func selectMarkdownMode(_ mode: MarkdownMode) -> Bool }
 
-private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFormattingResponder, MarkdownModeResponder {
+private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFormattingResponder, MarkdownModeResponder, SourceCommandResponder {
     var changeMarkdownMode: ((MarkdownMode) -> Bool)?
     func selectMarkdownMode(_ mode: MarkdownMode) -> Bool { changeMarkdownMode?(mode) == true }
     var usesTeX = true
@@ -388,6 +463,8 @@ private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFor
         return super.responds(to: selector)
     }
 
+    var onExpandAll: (() -> Void)?
+    var onGo: (() -> Void)?
     var onToggleFold: (() -> Bool)?
     var keyCandidates: ((Bool) -> [String])?
     var translate: ((String) -> Void)?
@@ -499,27 +576,73 @@ private final class EditorTextView: NSTextView, DeskSelectionTranslating, TeXFor
         guard let translationText else { NSSound.beep(); return }
         translate?(translationText)
     }
-    @objc private func suggestKey() { complete(nil) }
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
         if translationText != nil {
             menu.insertItem(withTitle: "翻译选中文字", action: #selector(translateDeskSelection(_:)), keyEquivalent: "", at: 0).target = self
         }
-        if keyMatch != nil {
-            menu.insertItem(withTitle: "补全引用键", action: #selector(suggestKey), keyEquivalent: "", at: 0).target = self
+        let submenu = NSMenu()
+        for (index, binding) in SourceCommand.bindings.enumerated() where usesTeX || !binding.command.needsTeX {
+            let item = submenu.addItem(withTitle: binding.title + "    " + binding.hint,
+                                       action: #selector(runCommand(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
         }
+        menu.insertItem(withTitle: "源码操作", action: nil, keyEquivalent: "", at: 0).submenu = submenu
         return menu
     }
 
-    override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
-        if modifiers == [.option], event.keyCode == 53, keyMatch != nil {
-            complete(nil)
-            return
+    @objc private func runCommand(_ item: NSMenuItem) {
+        performSourceCommand(SourceCommand.bindings[item.tag].command)
+    }
+
+    func handleSourceKey(_ event: NSEvent) -> Bool {
+        guard isEditable, !isHiddenOrHasHiddenAncestor, !hasMarkedText(),
+              let binding = SourceCommand.bindings.first(where: { $0.matches(event) }),
+              usesTeX || !binding.command.needsTeX else { return false }
+        if binding.command == .complete && keyMatch == nil { return false }
+        if event.isARepeat && [.line(.comment), .go, .toggleFold].contains(binding.command) { return true }
+        performSourceCommand(binding.command)
+        return true
+    }
+
+    func performSourceCommand(_ command: SourceCommand) {
+        guard isEditable, !isHiddenOrHasHiddenAncestor, !hasMarkedText(),
+              usesTeX || !command.needsTeX else { return }
+        window?.makeFirstResponder(self)
+        switch command {
+        case .line(let action):
+            guard selectedRanges.count == 1,
+                  let edit = action.edit(in: string as NSString, selection: selectedRange()) else { return }
+            if action == .select {
+                setSelectedRange(edit.selection)
+                scrollRangeToVisible(edit.selection)
+            } else {
+                let title = SourceCommand.bindings.first { $0.command == command }?.title ?? "编辑源码"
+                applySourceEdit(edit, title: title)
+            }
+        case .go: onGo?()
+        case .forward: forward?(selectedRange().location)
+        case .toggleFold: _ = onToggleFold?()
+        case .expandAll: onExpandAll?()
+        case .complete: if keyMatch != nil { complete(nil) } else { NSSound.beep() }
         }
-        if modifiers == [.command, .option], event.charactersIgnoringModifiers == "[", onToggleFold?() == true {
-            return
-        }
-        super.keyDown(with: event)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if selectedRange().length > 0 && !hasMarkedText() { performSourceCommand(.line(.indent)) }
+        else { super.insertTab(sender) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if hasMarkedText() { super.insertBacktab(sender) }
+        else { performSourceCommand(.line(.outdent)) }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        if usesTeX, isEditable, !hasMarkedText(), selectedRanges.count == 1, selectedRange().length == 0,
+           let edit = SourceTyping.newline(in: string as NSString, caret: selectedRange().location) {
+            applySourceEdit(edit, title: "换行")
+        } else { super.insertNewline(sender) }
     }
 }

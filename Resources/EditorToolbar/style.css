@@ -1,3 +1,29 @@
+/* Shared by the Windows shell and both embedded editors. */
+:root {
+  --desk-base: #e7ecf3;
+  --desk-canvas: #fff;
+  --desk-strip: #f1f2f4;
+  --desk-inactive: #e5e7eb;
+  --desk-border: #c1cad6;
+  --desk-rule: #dde1e7;
+  --desk-text: #26282d;
+  --desk-muted: #535d6b;
+  --desk-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --desk-hover: color-mix(in srgb, var(--desk-text) 8%, transparent);
+  --desk-selected: color-mix(in srgb, var(--desk-text) 12%, transparent);
+  --tool-height: 24px;
+  --tool-control-height: 21px;
+}
+:root.dark, :root[data-theme="dark"] {
+  --desk-base: #303844;
+  --desk-canvas: #141518;
+  --desk-strip: #222428;
+  --desk-inactive: #303238;
+  --desk-border: #505968;
+  --desk-rule: #393e47;
+  --desk-text: #e7e9ed;
+  --desk-muted: #b6bfcd;
+}
 .desk-editor-toolbar {
   --tool-control: calc(27px * var(--editor-scale, 1));
   --tool-inset: calc(8px * var(--editor-scale, 1));
@@ -5,15 +31,11 @@
   --tool-font: calc(12px * var(--editor-scale, 1));
   --tool-glyph: calc(15px * var(--editor-scale, 1));
   --tool-radius: calc(5px * var(--editor-scale, 1));
-  --tool-paper: #fff;
-  --tool-ink: #242424;
-  --tool-hover: color-mix(in srgb, var(--tool-ink) 9%, transparent);
-  --tool-active: color-mix(in srgb, var(--tool-ink) 14%, transparent);
-  --tool-rule: color-mix(in srgb, var(--tool-ink) 14%, transparent);
-}
-:is(:root.dark, :root[data-theme="dark"]) .desk-editor-toolbar {
-  --tool-paper: #141518;
-  --tool-ink: #eee;
+  --tool-paper: var(--desk-canvas);
+  --tool-ink: var(--desk-text);
+  --tool-hover: var(--desk-hover);
+  --tool-active: var(--desk-selected);
+  --tool-rule: var(--desk-rule);
 }
 header.desk-editor-toolbar, #document .milkdown .desk-editor-toolbar {
   display: flex;
@@ -25,7 +47,7 @@ header.desk-editor-toolbar, #document .milkdown .desk-editor-toolbar {
   min-height: 0;
   gap: var(--tool-gap);
   padding: 0 var(--tool-inset);
-  font: 500 var(--tool-font) -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 500 var(--tool-font) var(--desk-font);
   color: var(--tool-ink);
   background: var(--tool-paper);
   border-bottom: 1px solid var(--tool-rule);
@@ -89,17 +111,12 @@ header.desk-editor-toolbar, #document .milkdown .desk-editor-toolbar {
   padding: 4px 8px;
   border-radius: 5px;
   box-shadow: 0 1px 6px #0003;
-  background: #fff;
-  color: #242424;
-  border: 1px solid #dedede;
-  font: 500 calc(12px * var(--editor-scale, 1)) -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--desk-canvas);
+  color: var(--desk-text);
+  border: 1px solid var(--desk-rule);
+  font: 500 calc(12px * var(--editor-scale, 1)) var(--desk-font);
   white-space: nowrap;
   pointer-events: none;
 }
 .desk-toolbar-tip[hidden] { display: none; }
-:is(:root.dark, :root[data-theme="dark"]) .desk-toolbar-tip {
-  background: #292a2d;
-  color: #eee;
-  border-color: #414246;
-}
 .desk-toolbar-tip kbd { font: inherit; color: inherit; opacity: .72; }

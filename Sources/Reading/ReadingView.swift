@@ -11,7 +11,7 @@ struct ReadingWorkspace: View {
 
   private var browsing: Bool { model.selected == libraryTab.id }
   private var currentPaper: DeskTab? { model.paperTabs.first { $0.id == model.selected } }
-  private var readerTitle: some View { Text("LaTEX Desk").fontWeight(.semibold) }
+  private var readerTitle: some View { Text("LaTeX Desk").fontWeight(.semibold) }
 
   var body: some View {
       LibraryBrowser(library: library, browsing: browsing, sidebarVisible: $sidebarVisible,
@@ -105,7 +105,7 @@ struct ReadingView: View {
     VStack(spacing: 0) {
       HStack(spacing: 4) {
         DockGrip(pane: .pdf)
-        Text("PDF").foregroundStyle(.secondary)
+        Text("PDF").fontWeight(.medium)
         Spacer(minLength: 4)
         if let doc = library.document {
           Button {
@@ -122,11 +122,11 @@ struct ReadingView: View {
       }.buttonStyle(.borderless)
         .deskHeader(scale)
         .modifier(PaneHeaderMenu(pane: .pdf))
-      Divider()
+      DeskRule()
       if library.document != nil {
         ReaderCanvas(library: library, document: library.document)
       } else {
-        ContentUnavailableView("PDF 无法读取", systemImage: "doc.richtext")
+        DeskPlaceholder(symbol: "doc.richtext", title: "PDF 无法读取")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -143,15 +143,17 @@ struct ReadingView: View {
             Text(item)
               .font(.system(size: 12 * scale, weight: section == item ? .semibold : .regular))
               .foregroundStyle(section == item ? Color.primary : .secondary)
-              .frame(width: 31 * scale).frame(maxHeight: .infinity)
-              .overlay(alignment: .bottom) { if section == item { Rectangle().frame(height: 2) } }
+              .padding(.horizontal, 6 * scale)
+              .frame(height: EditorToolStrip.controlHeight(scale))
+              .background(section == item ? DeskChrome.selection : .clear,
+                          in: RoundedRectangle(cornerRadius: DeskChrome.controlRadius))
               .contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityAddTraits(section == item ? .isSelected : [])
         }
         Spacer(minLength: 0)
       }.deskHeader(scale)
         .modifier(PaneHeaderMenu(pane: .navigation))
-      Divider()
+      DeskRule()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 4) {
           if section == "导航" {
@@ -196,6 +198,11 @@ struct ReadingView: View {
           }
         }.padding(8)
       }.buttonStyle(.plain).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+          if section == "书签", library.paper?.bookmarks.isEmpty != false {
+            DeskPlaceholder(symbol: "bookmark", title: "暂无书签", hint: "点击 PDF 顶部的书签按钮添加")
+          }
+        }
     }.frame(minHeight: 100).background(DeskChrome.canvas)
   }
 

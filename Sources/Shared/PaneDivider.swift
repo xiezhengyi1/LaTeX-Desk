@@ -86,7 +86,7 @@ struct PaneDivider: NSViewRepresentable {
             let line = axis == .horizontal
                 ? NSRect(x: bounds.midX - width / 2, y: bounds.minY, width: width, height: bounds.height)
                 : NSRect(x: bounds.minX, y: bounds.midY - width / 2, width: bounds.width, height: width)
-            let color = active ? NSColor.systemBlue : NSColor.labelColor.withAlphaComponent(0.17)
+            let color = active ? NSColor.systemBlue : DeskChrome.ruleColor
             color.setFill()
             line.fill()
         }

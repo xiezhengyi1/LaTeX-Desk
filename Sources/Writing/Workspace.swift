@@ -51,7 +51,8 @@ struct LineJump: Equatable {
     var renderedSentence: String? = nil
 }
 
-private struct ProjectToOpen {
+struct ProjectToOpen {
+    let singleFile: URL?
     let url: URL
     let root: URL
     let items: [ProjectItem]
@@ -64,10 +65,12 @@ private struct ProjectToOpen {
         let directory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
         let root = directory ? url : url.deletingLastPathComponent()
         self.root = root
-        let tree = ProjectTree.read(root)
+        // Keep the working directory for relative TeX inputs without indexing its contents.
+        singleFile = !directory && url.pathExtension.lowercased() == "tex" ? url : nil
+        let tree = ProjectTree.read(root, only: singleFile)
         try Task.checkCancellation()
         let files = tree.flatMap(\.fileURLs)
-        let tex = Self.chooseMain(in: files, root: root)
+        let tex = singleFile ?? Self.chooseMain(in: files, root: root)
         if directory {
             let markdown = files.filter(MarkdownFile.supports)
             let readme = markdown.first {
@@ -112,12 +115,13 @@ final class Workspace: ObservableObject {
     let projectFileUndo = UndoManager()
     static let extensions: Set<String> = ["tex", "bib", "sty", "cls", "bst", "bbl", "ltx"]
     @Published private(set) var folder: URL?
+    @Published private(set) var singleFile: URL?
     @Published private(set) var projectItems: [ProjectItem] = []
     @Published private(set) var expandedFolders: Set<URL> = []
     @Published var foldedHeadings = Set<OutlineRow.Key>()
     @Published var figureLinks = [String: FigurePublication]() {
         didSet {
-            guard let folder, oldValue != figureLinks, let data = try? JSONEncoder().encode(figureLinks) else { return }
+            guard singleFile == nil, let folder, oldValue != figureLinks, let data = try? JSONEncoder().encode(figureLinks) else { return }
             UserDefaults.standard.set(data, forKey: "figureLinks." + folder.path)
         }
     }
@@ -134,6 +138,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var building = false
     @Published var status = "打开一个 LaTeX 项目"
     @Published var selectionLine = 1
+    let cursor = SourceCursor()
+    private var diagnosticID: UUID?
     @Published var jump: LineJump?
     @Published var showLog = false
     @Published var alert: String?
@@ -173,17 +179,6 @@ final class Workspace: ObservableObject {
         choosingFile = true
     }
 
-    func completeOpen(_ selection: Result<[URL], Error>) {
-        switch selection {
-        case .success(let urls):
-            if let url = urls.first { open(url) }
-        case .failure(let error):
-            let nsError = error as NSError
-            guard nsError.domain != NSCocoaErrorDomain || nsError.code != NSUserCancelledError else { return }
-            alert = error.localizedDescription
-        }
-    }
-
     func open(_ input: URL) {
         guard !building else { return }
         if folder != nil {
@@ -210,7 +205,8 @@ final class Workspace: ObservableObject {
             let initial = folder == nil ? project.source : try SourceFile(url: entry)
             projectFileUndo.removeAllActions()
             folder = root
-            figureLinks = FigurePublication.load(for: root)
+            singleFile = project.singleFile
+            figureLinks = singleFile == nil ? FigurePublication.load(for: root) : [:]
             main = project.main
             monitorTask?.cancel()
             editingIndex.values.forEach { $0.cancel() }
@@ -222,7 +218,7 @@ final class Workspace: ObservableObject {
             diskConflict = nil
             translation.input = ""
             sources = [entry: initial]
-            for draft in DraftStore.read(root: root) {
+            for draft in DraftStore.read(root: root, only: singleFile) {
                 let file = URL(fileURLWithPath: draft.path).resolvingSymlinksInPath().standardizedFileURL
                 guard file.path.hasPrefix(root.path + "/"), Self.isEditable(file) else { continue }
                 let buffer = SourceFile(draft: draft)
@@ -234,9 +230,11 @@ final class Workspace: ObservableObject {
             foldedBlocks.removeAll()
             paneTabs = [.source: WritingPaneTabs(.file(entry)), .pdf: WritingPaneTabs(.preview),
                         .translation: WritingPaneTabs(.translation)]
+            if singleFile != nil { layout.show(.source) }
             selected = entry
             compileSelection = project.main
             selectionLine = 1
+            cursor.reset()
             projectItems = project.items
             expandedFolders = []
             reveal(entry)
@@ -306,6 +304,7 @@ final class Workspace: ObservableObject {
         if file.pathExtension.lowercased() == "tex" { compileSelection = file }
         if selected != file {
             selectionLine = 1
+            cursor.reset()
             selected = file
         }
     }
@@ -359,10 +358,11 @@ final class Workspace: ObservableObject {
     private func startMonitor(_ root: URL) {
         let monitor = ProjectMonitor()
         let events = ProjectEvents(root: root)
+        let singleFile = self.singleFile
         monitorTask = Task { [weak self] in
             defer { withExtendedLifetime(events) {} }
             for await _ in events.updates {
-                let snapshot = await monitor.poll(root, editable: Self.extensions.union(MarkdownFile.extensions))
+                let snapshot = await monitor.poll(root, only: singleFile, editable: Self.extensions.union(MarkdownFile.extensions))
                 guard !Task.isCancelled, let self, self.folder == root else { return }
                 if let items = snapshot.items { self.projectItems = items }
                 let changed = snapshot.changes
@@ -475,7 +475,7 @@ final class Workspace: ObservableObject {
 
     func saveAndCompile() {
         guard saveAll(), let current = main else { return }
-        let selected = compileSelection ?? current
+        let selected = singleFile ?? compileSelection ?? current
         do {
             let target = try TeXRoot.resolve(selected: selected, current: current, files: projectItems.flatMap(\.fileURLs), sources: sources)
             if target != current {
@@ -633,8 +633,20 @@ final class Workspace: ObservableObject {
         return target
     }
 
+    func stepDiagnostic(backwards: Bool) {
+        guard !building, let report = result else { return }
+        var issues = report.diagnostics.filter { diagnosticSource($0) != nil }
+        if issues.contains(where: { $0.level == .error }) { issues.removeAll { $0.level != .error } }
+        guard !issues.isEmpty else { showLog = true; return }
+        let current = issues.firstIndex { $0.id == diagnosticID } ?? (backwards ? 0 : -1)
+        let index = (current + (backwards ? -1 : 1) + issues.count) % issues.count
+        openDiagnostic(issues[index])
+        status = "诊断 \(index + 1)/\(issues.count) · \(issues[index].message)"
+    }
+
     func openDiagnostic(_ issue: BuildDiagnostic, sentence: String? = nil) {
         guard let target = diagnosticSource(issue), let line = issue.line else { return }
+        if sentence == nil { diagnosticID = issue.id }
         if !projectItems.flatMap(\.fileURLs).contains(target) {
             refreshFiles()
         }
@@ -838,7 +850,7 @@ final class Workspace: ObservableObject {
 
     func refreshFiles() {
         guard let folder else { return }
-        projectItems = ProjectTree.read(folder)
+        projectItems = ProjectTree.read(folder, only: singleFile)
     }
 
     var figureDirectory: URL? {
@@ -1042,6 +1054,7 @@ final class Workspace: ObservableObject {
             selected = mapped(current)
                 ?? visiblePanes.compactMap { paneTabs[$0]?.selected?.file }.first
             selectionLine = 1
+            cursor.reset()
         }
         startMonitor(folder)
     }

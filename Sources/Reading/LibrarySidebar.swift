@@ -54,7 +54,8 @@ private enum LibraryColumn: String, CaseIterable, Identifiable {
   var width: CGFloat {
     switch self {
     case .attachment, .notes, .year: 48
-    case .publication, .publisher, .author: 110
+    case .publication, .publisher: 110
+    case .author: 96
     default: 78
     }
   }
@@ -221,9 +222,9 @@ struct LibraryBrowser<Tabs: View, Reader: View>: View {
       HStack(spacing: 0) {
         VStack(spacing: 0) {
           toolbar
-          Divider()
+          DeskRule()
           table(matching).frame(maxHeight: .infinity)
-          Divider()
+          DeskRule()
           HStack {
             Text("\(matching.count) 条文献")
             if !selection.isEmpty { Text("已选 \(selection.count) 条") }
@@ -244,7 +245,7 @@ struct LibraryBrowser<Tabs: View, Reader: View>: View {
   private var categories: some View {
     VStack(spacing: 0) {
       PanelHeader("分类") { Button { present(.category(nil)) } label: { Image(systemName: "folder.badge.plus") }.buttonStyle(.borderless).help("新建分类") }
-      Divider()
+      DeskRule()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 3) {
           shelfButton(.all, "books.vertical")
@@ -264,7 +265,7 @@ struct LibraryBrowser<Tabs: View, Reader: View>: View {
     Button { shelf = item; showLibrary() } label: {
       Label(item.title, systemImage: symbol).font(.system(size: 12 * scale))
         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(6)
-        .background(.primary.opacity(shelf == item ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .background(shelf == item ? DeskChrome.selection : .clear, in: RoundedRectangle(cornerRadius: DeskChrome.controlRadius))
         .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityAddTraits(shelf == item ? .isSelected : [])
   }
@@ -351,7 +352,7 @@ struct LibraryBrowser<Tabs: View, Reader: View>: View {
     Group {
       if #available(macOS 14.4, *) {
         Table(papers, selection: $selection, sortOrder: $sort) {
-          TableColumn("标题", value: \.title) { titleCell($0) }.width(min: 135, ideal: 260)
+          TableColumn("标题", value: \.title) { titleCell($0) }.width(min: 135, ideal: 215)
           TableColumnForEach(columns) { column in
             TableColumn(column.title, value: column.value) { item in
               Text(item[keyPath: column.value]).lineLimit(1).help(item[keyPath: column.value])
@@ -373,7 +374,13 @@ struct LibraryBrowser<Tabs: View, Reader: View>: View {
             let paper = library.papers.first(where: { $0.id == id && $0.trashed != true }) else { return }
       activate(paper)
     }.overlay {
-      if papers.isEmpty { Text("没有匹配的文献").foregroundStyle(.secondary).allowsHitTesting(false) }
+      if papers.isEmpty {
+        if library.papers.isEmpty {
+          DeskPlaceholder(symbol: "books.vertical", title: "文献库为空", hint: "拖入 PDF 或通过标识符添加文献")
+        } else {
+          DeskPlaceholder(symbol: "magnifyingglass", title: "没有匹配的文献", hint: "切换分类或调整筛选条件")
+        }
+      }
     }.dropDestination(for: URL.self) { files, _ in
       let localPDFs = files.filter { $0.isFileURL && $0.pathExtension.lowercased() == "pdf" }
       for file in localPDFs { perform { try library.add(file, in: shelf.path) } }
@@ -493,7 +500,8 @@ struct LibraryBrowser<Tabs: View, Reader: View>: View {
         }.font(.system(size: 12 * scale)).padding(14).frame(maxWidth: .infinity, alignment: .leading)
       }.background(DeskChrome.canvas)
     } else {
-      ContentUnavailableView(selection.isEmpty ? "选择文献查看详情" : "已选择 \(selection.count) 条文献", systemImage: "doc.text.magnifyingglass")
+      DeskPlaceholder(symbol: "doc.text.magnifyingglass",
+                      title: selection.isEmpty ? "选择文献查看详情" : "已选择 \(selection.count) 条文献")
     }
   }
 
